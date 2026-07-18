@@ -2324,9 +2324,22 @@ Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
     getUDSuffixLoc(*this, StringTokLocs[Literal.getUDSuffixToken()],
                    Literal.getUDSuffixOffset());
 
+  return BuildStringLiteralOperatorCall(Lit, CharTy, UDSuffix, UDSuffixLoc,
+                                        UDLScope, StringTokLocs);
+}
+
+/// BuildStringLiteralOperatorCall - Build the call to the literal operator
+/// selected by \p UDSuffix for the already-constructed string literal \p Lit.
+/// \p CharTy is the (unqualified) element type the literal was built from.
+ExprResult Sema::BuildStringLiteralOperatorCall(
+    StringLiteral *Lit, QualType CharTy, IdentifierInfo *UDSuffix,
+    SourceLocation UDSuffixLoc, Scope *UDLScope,
+    ArrayRef<SourceLocation> StringTokLocs) {
   // Make sure we're allowed user-defined literals here.
   if (!UDLScope)
     return ExprError(Diag(UDSuffixLoc, diag::err_invalid_string_udl));
+
+  QualType StrTy = Lit->getType();
 
   // C++11 [lex.ext]p5: The literal L is treated as a call of the form
   //   operator "" X (str, len)
@@ -2348,7 +2361,7 @@ Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
                                 /*DiagnoseMissing*/ true, Lit)) {
 
   case LOLR_Cooked: {
-    llvm::APInt Len(Context.getIntWidth(SizeType), Literal.GetNumStringChars());
+    llvm::APInt Len(Context.getIntWidth(SizeType), Lit->getLength());
     IntegerLiteral *LenArg = IntegerLiteral::Create(Context, Len, SizeType,
                                                     StringTokLocs[0]);
     Expr *Args[] = { Lit, LenArg };

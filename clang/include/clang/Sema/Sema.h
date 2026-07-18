@@ -7387,6 +7387,15 @@ public:
   ExprResult ActOnStringLiteral(ArrayRef<Token> StringToks,
                                 Scope *UDLScope = nullptr);
 
+  /// BuildStringLiteralOperatorCall - Build the call to the literal operator
+  /// selected by \p UDSuffix for the already-constructed string literal
+  /// \p Lit. \p CharTy is the (unqualified) element type the literal was
+  /// built from.
+  ExprResult BuildStringLiteralOperatorCall(
+      StringLiteral *Lit, QualType CharTy, IdentifierInfo *UDSuffix,
+      SourceLocation UDSuffixLoc, Scope *UDLScope,
+      ArrayRef<SourceLocation> StringTokLocs);
+
   ExprResult ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks);
 
   /// ControllingExprOrType is either an opaque pointer coming out of a
