@@ -1413,6 +1413,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Expr::ObjCStringLiteralClass:
   case Expr::ObjCBoolLiteralExprClass:
   case Expr::OpaqueValueExprClass:
+  case Expr::MSCompositeStringLiteralClass:
   case Expr::PredefinedExprClass:
   case Expr::SizeOfPackExprClass:
   case Expr::PackIndexingExprClass:

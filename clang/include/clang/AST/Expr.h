@@ -2090,6 +2090,85 @@ public:
   }
 };
 
+/// [MS] A string literal concatenation that cannot be folded into a single
+/// StringLiteral at parse time because at least one part is value dependent.
+///
+/// In Microsoft compatibility mode the function-local predefined identifiers
+/// (\c __FUNCTION__ and friends) participate in string literal concatenation.
+/// Outside a template they are folded into the resulting StringLiteral
+/// immediately, so this node never appears. Inside a template their value
+/// depends on the specialization, so the parts are kept here until
+/// TreeTransform re-evaluates them at instantiation, at which point the whole
+/// thing folds into a plain StringLiteral.
+///
+/// Because this node only ever exists while it is dependent, it is never seen
+/// by CodeGen, the constant evaluators, or the static analyzer.
+class MSCompositeStringLiteral final
+    : public Expr,
+      private llvm::TrailingObjects<MSCompositeStringLiteral, Stmt *> {
+  friend class ASTStmtReader;
+  friend TrailingObjects;
+
+  /// The parts of the concatenation, each either a StringLiteral or a
+  /// PredefinedExpr, in source order.
+
+  SourceLocation BeginLoc, EndLoc;
+
+  MSCompositeStringLiteral(QualType Ty, ArrayRef<Expr *> Parts,
+                           StringLiteralKind Kind, SourceLocation BeginLoc,
+                           SourceLocation EndLoc);
+
+  MSCompositeStringLiteral(EmptyShell Empty, unsigned NumParts);
+
+public:
+  /// Create a MSCompositeStringLiteral. At least one of \p Parts must be
+  /// dependent; otherwise the caller should have folded them into a
+  /// StringLiteral instead.
+  static MSCompositeStringLiteral *Create(const ASTContext &Ctx, QualType Ty,
+                                          ArrayRef<Expr *> Parts,
+                                          StringLiteralKind Kind,
+                                          SourceLocation BeginLoc,
+                                          SourceLocation EndLoc);
+
+  static MSCompositeStringLiteral *CreateEmpty(const ASTContext &Ctx,
+                                               unsigned NumParts);
+
+  unsigned getNumParts() const {
+    return MSCompositeStringLiteralBits.NumParts;
+  }
+
+  /// The kind the folded StringLiteral will have once this is instantiated.
+  StringLiteralKind getKind() const {
+    return static_cast<StringLiteralKind>(MSCompositeStringLiteralBits.Kind);
+  }
+
+  ArrayRef<Expr *> getParts() {
+    return ArrayRef(reinterpret_cast<Expr **>(getTrailingObjects()),
+                    getNumParts());
+  }
+
+  ArrayRef<const Expr *> getParts() const {
+    return ArrayRef(reinterpret_cast<const Expr *const *>(getTrailingObjects()),
+                    getNumParts());
+  }
+
+  SourceLocation getBeginLoc() const { return BeginLoc; }
+  SourceLocation getEndLoc() const { return EndLoc; }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == MSCompositeStringLiteralClass;
+  }
+
+  child_range children() {
+    return child_range(getTrailingObjects(), getTrailingObjects() + getNumParts());
+  }
+
+  const_child_range children() const {
+    return const_child_range(getTrailingObjects(),
+                             getTrailingObjects() + getNumParts());
+  }
+};
+
 /// This expression type represents an asterisk in an OpenACC Size-Expr, used in
 /// the 'tile' and 'gang' clauses. It is of 'int' type, but should not be
 /// evaluated.

@@ -120,6 +120,9 @@ static Cl::Kinds ClassifyInternal(ASTContext &Ctx, const Expr *E) {
 
     // First come the expressions that are always lvalues, unconditionally.
   case Expr::ObjCIsaExprClass:
+    // A dependent MS composite string literal folds into a StringLiteral,
+    // which is an lvalue.
+  case Expr::MSCompositeStringLiteralClass:
     // Property references are lvalues
   case Expr::ObjCSubscriptRefExprClass:
   case Expr::ObjCPropertyRefExprClass:

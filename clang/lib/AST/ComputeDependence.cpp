@@ -644,6 +644,13 @@ ExprDependence clang::computeDependence(PredefinedExpr *E) {
   return toExprDependenceForImpliedType(E->getType()->getDependence());
 }
 
+ExprDependence clang::computeDependence(MSCompositeStringLiteral *E) {
+  ExprDependence D = ExprDependence::None;
+  for (const Expr *Part : E->getParts())
+    D |= Part->getDependence();
+  return D;
+}
+
 ExprDependence clang::computeDependence(CallExpr *E, ArrayRef<Expr *> PreArgs) {
   auto D = E->getCallee()->getDependence();
   if (E->getType()->isDependentType())

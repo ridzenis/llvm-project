@@ -471,6 +471,22 @@ protected:
     unsigned IsExact : 1;
   };
 
+  class MSCompositeStringLiteralBitfields {
+    friend class ASTStmtReader;
+    friend class MSCompositeStringLiteral;
+
+    LLVM_PREFERRED_TYPE(ExprBitfields)
+    unsigned : NumExprBits;
+
+    /// The kind the folded string literal will have. One of the
+    /// enumeration values of StringLiteralKind.
+    LLVM_PREFERRED_TYPE(StringLiteralKind)
+    unsigned Kind : 3;
+
+    /// The number of parts this composite literal is made of.
+    unsigned NumParts;
+  };
+
   class StringLiteralBitfields {
     friend class ASTStmtReader;
     friend class StringLiteral;
@@ -1356,6 +1372,7 @@ protected:
     DeclRefExprBitfields DeclRefExprBits;
     FloatingLiteralBitfields FloatingLiteralBits;
     StringLiteralBitfields StringLiteralBits;
+    MSCompositeStringLiteralBitfields MSCompositeStringLiteralBits;
     CharacterLiteralBitfields CharacterLiteralBits;
     UnaryOperatorBitfields UnaryOperatorBits;
     UnaryExprOrTypeTraitExprBitfields UnaryExprOrTypeTraitExprBits;

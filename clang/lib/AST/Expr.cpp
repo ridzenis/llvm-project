@@ -652,6 +652,42 @@ PredefinedExpr *PredefinedExpr::CreateEmpty(const ASTContext &Ctx,
   return new (Mem) PredefinedExpr(EmptyShell(), HasFunctionName);
 }
 
+MSCompositeStringLiteral::MSCompositeStringLiteral(QualType Ty,
+                                                   ArrayRef<Expr *> Parts,
+                                                   StringLiteralKind Kind,
+                                                   SourceLocation BeginLoc,
+                                                   SourceLocation EndLoc)
+    : Expr(MSCompositeStringLiteralClass, Ty, VK_LValue, OK_Ordinary),
+      BeginLoc(BeginLoc), EndLoc(EndLoc) {
+  MSCompositeStringLiteralBits.Kind = llvm::to_underlying(Kind);
+  MSCompositeStringLiteralBits.NumParts = Parts.size();
+  llvm::copy(Parts, getTrailingObjects());
+  setDependence(computeDependence(this));
+}
+
+MSCompositeStringLiteral::MSCompositeStringLiteral(EmptyShell Empty,
+                                                   unsigned NumParts)
+    : Expr(MSCompositeStringLiteralClass, Empty) {
+  MSCompositeStringLiteralBits.NumParts = NumParts;
+}
+
+MSCompositeStringLiteral *MSCompositeStringLiteral::Create(
+    const ASTContext &Ctx, QualType Ty, ArrayRef<Expr *> Parts,
+    StringLiteralKind Kind, SourceLocation BeginLoc, SourceLocation EndLoc) {
+  void *Mem = Ctx.Allocate(totalSizeToAlloc<Stmt *>(Parts.size()),
+                           alignof(MSCompositeStringLiteral));
+  return new (Mem)
+      MSCompositeStringLiteral(Ty, Parts, Kind, BeginLoc, EndLoc);
+}
+
+MSCompositeStringLiteral *
+MSCompositeStringLiteral::CreateEmpty(const ASTContext &Ctx,
+                                      unsigned NumParts) {
+  void *Mem = Ctx.Allocate(totalSizeToAlloc<Stmt *>(NumParts),
+                           alignof(MSCompositeStringLiteral));
+  return new (Mem) MSCompositeStringLiteral(EmptyShell(), NumParts);
+}
+
 StringRef PredefinedExpr::getIdentKindName(PredefinedIdentKind IK) {
   switch (IK) {
   case PredefinedIdentKind::Func:

@@ -632,6 +632,19 @@ void ASTStmtReader::VisitPredefinedExpr(PredefinedExpr *E) {
     E->setFunctionName(cast<StringLiteral>(Record.readSubExpr()));
 }
 
+void ASTStmtReader::VisitMSCompositeStringLiteral(
+    MSCompositeStringLiteral *E) {
+  VisitExpr(E);
+  // NumParts was already read by ReadStmtFromStream in order to allocate the
+  // trailing storage; skip over it here.
+  Record.skipInts(1);
+  E->MSCompositeStringLiteralBits.Kind = Record.readInt();
+  E->BeginLoc = readSourceLocation();
+  E->EndLoc = readSourceLocation();
+  for (unsigned I = 0, N = E->getNumParts(); I != N; ++I)
+    E->getTrailingObjects()[I] = Record.readSubExpr();
+}
+
 void ASTStmtReader::VisitDeclRefExpr(DeclRefExpr *E) {
   VisitExpr(E);
 
@@ -3276,6 +3289,12 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
 
     case EXPR_OPENACC_ASTERISK_SIZE:
       S = OpenACCAsteriskSizeExpr::CreateEmpty(Context);
+      break;
+
+    case EXPR_MS_COMPOSITE_STRING_LITERAL:
+      S = MSCompositeStringLiteral::CreateEmpty(
+          Context,
+          /*NumParts=*/Record[ASTStmtReader::NumExprFields]);
       break;
 
     case EXPR_PREDEFINED:

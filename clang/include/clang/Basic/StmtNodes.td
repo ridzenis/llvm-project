@@ -226,6 +226,7 @@ def BuiltinBitCastExpr : StmtNode<ExplicitCastExpr>;
 def EmbedExpr : StmtNode<Expr>;
 
 // Microsoft Extensions.
+def MSCompositeStringLiteral : StmtNode<Expr>;
 def MSPropertyRefExpr : StmtNode<Expr>;
 def MSPropertySubscriptExpr : StmtNode<Expr>;
 def CXXUuidofExpr : StmtNode<Expr>;

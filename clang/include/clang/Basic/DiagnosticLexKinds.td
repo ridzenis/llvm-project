@@ -316,9 +316,6 @@ def ext_reserved_user_defined_literal : ExtWarn<
 def ext_ms_reserved_user_defined_literal : ExtWarn<
   "invalid suffix on literal; C++11 requires a space between literal and "
   "identifier">, InGroup<ReservedUserDefinedLiteral>;
-def err_unsupported_string_concat : Error<
-  "unsupported non-standard concatenation of string literals">;
-
 def warn_unevaluated_string_prefix : Warning<
   "encoding prefix '%0' on an unevaluated string literal has no effect"
   "%select{| and is incompatible with c++2c}1">,

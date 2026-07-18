@@ -1642,6 +1642,9 @@ enum StmtCode {
   /// A PredefinedExpr record.
   EXPR_PREDEFINED,
 
+  /// A MSCompositeStringLiteral record.
+  EXPR_MS_COMPOSITE_STRING_LITERAL,
+
   /// A DeclRefExpr record.
   EXPR_DECL_REF,
 

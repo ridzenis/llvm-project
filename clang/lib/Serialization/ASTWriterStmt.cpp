@@ -721,6 +721,21 @@ void ASTStmtWriter::VisitPredefinedExpr(PredefinedExpr *E) {
   Code = serialization::EXPR_PREDEFINED;
 }
 
+void ASTStmtWriter::VisitMSCompositeStringLiteral(
+    MSCompositeStringLiteral *E) {
+  VisitExpr(E);
+
+  // Write the number of parts first so the reader can allocate the trailing
+  // storage before reading the rest of the record.
+  Record.push_back(E->getNumParts());
+  Record.push_back(llvm::to_underlying(E->getKind()));
+  Record.AddSourceLocation(E->getBeginLoc());
+  Record.AddSourceLocation(E->getEndLoc());
+  for (Expr *Part : E->getParts())
+    Record.AddStmt(Part);
+  Code = serialization::EXPR_MS_COMPOSITE_STRING_LITERAL;
+}
+
 void ASTStmtWriter::VisitDeclRefExpr(DeclRefExpr *E) {
   VisitExpr(E);
 

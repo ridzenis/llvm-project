@@ -2766,6 +2766,18 @@ public:
     return getSema().BuildPredefinedExpr(Loc, IK);
   }
 
+  /// Build a new Microsoft composite string literal.
+  ///
+  /// By default, performs semantic analysis to build the new expression.
+  /// Subclasses may override this routine to provide different behavior.
+  ExprResult RebuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
+                                             StringLiteralKind Kind,
+                                             SourceLocation BeginLoc,
+                                             SourceLocation EndLoc) {
+    return getSema().BuildMSCompositeStringLiteral(Parts, Kind, BeginLoc,
+                                                   EndLoc);
+  }
+
   /// Build a new expression that references a declaration.
   ///
   /// By default, performs semantic analysis to build the new expression.
@@ -13407,6 +13419,28 @@ TreeTransform<Derived>::TransformPredefinedExpr(PredefinedExpr *E) {
 
   return getDerived().RebuildPredefinedExpr(E->getLocation(),
                                             E->getIdentKind());
+}
+
+template <typename Derived>
+ExprResult TreeTransform<Derived>::TransformMSCompositeStringLiteral(
+    MSCompositeStringLiteral *E) {
+  if (!E->isTypeDependent())
+    return E;
+
+  // Transform each part. The PredefinedExpr parts are the point of this node:
+  // transforming them re-evaluates __FUNCTION__ and friends against the
+  // instantiated context.
+  SmallVector<Expr *, 4> Parts;
+  Parts.reserve(E->getNumParts());
+  for (Expr *Part : E->getParts()) {
+    ExprResult Result = getDerived().TransformExpr(Part);
+    if (Result.isInvalid())
+      return ExprError();
+    Parts.push_back(Result.get());
+  }
+
+  return getDerived().RebuildMSCompositeStringLiteral(
+      Parts, E->getKind(), E->getBeginLoc(), E->getEndLoc());
 }
 
 template<typename Derived>

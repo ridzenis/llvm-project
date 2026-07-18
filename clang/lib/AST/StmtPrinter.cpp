@@ -1496,6 +1496,11 @@ void StmtPrinter::VisitUnresolvedSYCLKernelCallStmt(
   PrintStmt(Node->getOriginalStmt());
 }
 
+void StmtPrinter::VisitMSCompositeStringLiteral(MSCompositeStringLiteral *Node) {
+  llvm::interleave(
+      Node->getParts(), [&](Expr *P) { PrintExpr(P); }, [&] { OS << " "; });
+}
+
 void StmtPrinter::VisitPredefinedExpr(PredefinedExpr *Node) {
   OS << PredefinedExpr::getIdentKindName(Node->getIdentKind());
 }

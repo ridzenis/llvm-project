@@ -1453,6 +1453,12 @@ void StmtProfiler::VisitUnresolvedSYCLKernelCallStmt(
   VisitStmt(S);
 }
 
+void StmtProfiler::VisitMSCompositeStringLiteral(
+    const MSCompositeStringLiteral *S) {
+  VisitExpr(S);
+  ID.AddInteger(llvm::to_underlying(S->getKind()));
+}
+
 void StmtProfiler::VisitPredefinedExpr(const PredefinedExpr *S) {
   VisitExpr(S);
   ID.AddInteger(llvm::to_underlying(S->getIdentKind()));

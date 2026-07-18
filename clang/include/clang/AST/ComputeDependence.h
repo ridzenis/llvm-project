@@ -87,6 +87,7 @@ class TypeTraitExpr;
 class ConceptSpecializationExpr;
 class SYCLUniqueStableNameExpr;
 class PredefinedExpr;
+class MSCompositeStringLiteral;
 class CallExpr;
 class OffsetOfExpr;
 class MemberExpr;
@@ -184,6 +185,7 @@ ExprDependence computeDependence(ConceptSpecializationExpr *E,
 
 ExprDependence computeDependence(SYCLUniqueStableNameExpr *E);
 ExprDependence computeDependence(PredefinedExpr *E);
+ExprDependence computeDependence(MSCompositeStringLiteral *E);
 ExprDependence computeDependence(CallExpr *E, ArrayRef<Expr *> PreArgs);
 ExprDependence computeDependence(OffsetOfExpr *E);
 ExprDependence computeDependence(MemberExpr *E);

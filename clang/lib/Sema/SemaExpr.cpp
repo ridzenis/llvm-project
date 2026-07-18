@@ -2239,14 +2239,241 @@ Sema::ExpandFunctionLocalPredefinedMacros(ArrayRef<Token> Toks) {
   return ExpandedToks;
 }
 
+/// Return the StringLiteralKind a function-local predefined macro token
+/// contributes to a concatenation.
+static StringLiteralKind getPredefinedMacroStringKind(tok::TokenKind K) {
+  switch (K) {
+  case tok::kw_L__FUNCTION__:
+  case tok::kw_L__FUNCSIG__:
+    return StringLiteralKind::Wide;
+  default:
+    return StringLiteralKind::Ordinary;
+  }
+}
+
+/// Map a string-literal token kind to the StringLiteralKind it denotes.
+static StringLiteralKind getTokenStringKind(tok::TokenKind K) {
+  switch (K) {
+  case tok::wide_string_literal:
+    return StringLiteralKind::Wide;
+  case tok::utf8_string_literal:
+    return StringLiteralKind::UTF8;
+  case tok::utf16_string_literal:
+    return StringLiteralKind::UTF16;
+  case tok::utf32_string_literal:
+    return StringLiteralKind::UTF32;
+  default:
+    return StringLiteralKind::Ordinary;
+  }
+}
+
+/// Compute the StringLiteralKind resulting from concatenating \p StringToks,
+/// applying the same rule as StringLiteralParser::init(): an ordinary literal
+/// is absorbed into any other kind, but two distinct non-ordinary kinds
+/// conflict. Returns std::nullopt (after diagnosing) on conflict.
+static std::optional<StringLiteralKind>
+resolveConcatenationKind(Sema &S, ArrayRef<Token> StringToks,
+                         const LangOptions &LO) {
+  StringLiteralKind Kind = StringLiteralKind::Ordinary;
+  for (const Token &Tok : StringToks) {
+    StringLiteralKind ThisKind =
+        isFunctionLocalStringLiteralMacro(Tok.getKind(), LO)
+            ? getPredefinedMacroStringKind(Tok.getKind())
+            : getTokenStringKind(Tok.getKind());
+    if (ThisKind == StringLiteralKind::Ordinary)
+      continue;
+    if (Kind == StringLiteralKind::Ordinary) {
+      Kind = ThisKind;
+      continue;
+    }
+    if (Kind != ThisKind) {
+      S.Diag(Tok.getLocation(), diag::err_unsupported_string_concat);
+      return std::nullopt;
+    }
+  }
+  return Kind;
+}
+
+/// Append the contents of \p From to \p Bytes, re-encoding to \p TargetWidth
+/// bytes per code unit. Returns false if the conversion is unsupported.
+static bool appendStringLiteralBytes(SmallVectorImpl<char> &Bytes,
+                                     const StringLiteral *From,
+                                     unsigned TargetWidth) {
+  StringRef Data = From->getBytes();
+  unsigned FromWidth = From->getCharByteWidth();
+
+  if (FromWidth == TargetWidth) {
+    Bytes.append(Data.begin(), Data.end());
+    return true;
+  }
+
+  // Widening from a UTF-8 (ordinary) literal is the case that matters: the
+  // function name produced by PredefinedExpr::ComputeName is always UTF-8.
+  if (FromWidth != 1)
+    return false;
+
+  SmallString<64> Wide;
+  Wide.resize(TargetWidth * (Data.size() + 1));
+  char *ResultPtr = &Wide[0];
+  const llvm::UTF8 *ErrorPtr;
+  if (!llvm::ConvertUTF8toWide(TargetWidth, Data, ResultPtr, ErrorPtr))
+    return false;
+  Bytes.append(&Wide[0], ResultPtr);
+  return true;
+}
+
+ExprResult Sema::BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
+                                               StringLiteralKind Kind,
+                                               SourceLocation BeginLoc,
+                                               SourceLocation EndLoc) {
+  assert(!Parts.empty() && "Must have at least one part!");
+
+  // If anything is still dependent we cannot fold yet; keep the parts around
+  // for TreeTransform to re-evaluate at instantiation.
+  if (llvm::any_of(Parts, [](const Expr *E) { return E->isTypeDependent(); }))
+    return MSCompositeStringLiteral::Create(Context, Context.DependentTy, Parts,
+                                            Kind, BeginLoc, EndLoc);
+
+  // Everything is concrete now: fold into a plain StringLiteral.
+  QualType CharTy = Context.CharTy;
+  switch (Kind) {
+  case StringLiteralKind::Wide:
+    CharTy = Context.getWideCharType();
+    break;
+  case StringLiteralKind::UTF8:
+    if (getLangOpts().Char8)
+      CharTy = Context.Char8Ty;
+    break;
+  case StringLiteralKind::UTF16:
+    CharTy = Context.Char16Ty;
+    break;
+  case StringLiteralKind::UTF32:
+    CharTy = Context.Char32Ty;
+    break;
+  case StringLiteralKind::Ordinary:
+  case StringLiteralKind::Unevaluated:
+    break;
+  }
+
+  unsigned CharByteWidth = Context.getTypeSizeInChars(CharTy).getQuantity();
+
+  SmallString<128> Bytes;
+  for (const Expr *Part : Parts) {
+    const StringLiteral *SL = dyn_cast<StringLiteral>(Part);
+    if (!SL) {
+      const auto *PE = cast<PredefinedExpr>(Part);
+      SL = PE->getFunctionName();
+      // A PredefinedExpr in a non-dependent context always has its name.
+      assert(SL && "instantiated PredefinedExpr without a function name");
+    }
+    if (!appendStringLiteralBytes(Bytes, SL, CharByteWidth)) {
+      Diag(Part->getBeginLoc(), diag::err_unsupported_string_concat);
+      return ExprError();
+    }
+  }
+
+  QualType StrTy =
+      Context.getStringLiteralArrayType(CharTy, Bytes.size() / CharByteWidth);
+  return StringLiteral::Create(Context, Bytes, Kind, /*Pascal=*/false, StrTy,
+                               {BeginLoc, EndLoc});
+}
+
+/// Build the parts of a Microsoft string literal concatenation that contains
+/// function-local predefined macros in a dependent context, so that the macros
+/// can be re-evaluated at template instantiation.
+ExprResult Sema::BuildDependentMSStringConcatenation(ArrayRef<Token> StringToks,
+                                                     Scope *UDLScope) {
+  std::optional<StringLiteralKind> Kind =
+      resolveConcatenationKind(*this, StringToks, getLangOpts());
+  if (!Kind)
+    return ExprError();
+
+  SmallVector<Expr *, 4> Parts;
+  SmallVector<Token, 4> Run;
+
+  auto FlushRun = [&]() -> bool {
+    if (Run.empty())
+      return true;
+    StringLiteralParser Literal(Run, PP, StringLiteralEvalMethod::Evaluated,
+                                CA_ToLiteralEncoding);
+    if (Literal.hadError)
+      return false;
+    // ud-suffixes on a dependent composite are not supported yet: the literal
+    // operator lookup needs the final contents and length, which we do not
+    // have until instantiation.
+    if (!Literal.getUDSuffix().empty()) {
+      Diag(Run[Literal.getUDSuffixToken()].getLocation(),
+           diag::err_ms_composite_string_udl_in_template);
+      return false;
+    }
+    SmallVector<SourceLocation, 4> Locs;
+    for (const Token &Tok : Run)
+      Locs.push_back(Tok.getLocation());
+    QualType CharTy = Context.CharTy;
+    StringLiteralKind RunKind = getTokenStringKind(Run.front().getKind());
+    if (RunKind == StringLiteralKind::Wide)
+      CharTy = Context.getWideCharType();
+    else if (RunKind == StringLiteralKind::UTF16)
+      CharTy = Context.Char16Ty;
+    else if (RunKind == StringLiteralKind::UTF32)
+      CharTy = Context.Char32Ty;
+    else if (RunKind == StringLiteralKind::UTF8 && getLangOpts().Char8)
+      CharTy = Context.Char8Ty;
+    QualType StrTy =
+        Context.getStringLiteralArrayType(CharTy, Literal.GetNumStringChars());
+    Parts.push_back(StringLiteral::Create(Context, Literal.GetString(), RunKind,
+                                          Literal.Pascal, StrTy, Locs));
+    Run.clear();
+    return true;
+  };
+
+  for (const Token &Tok : StringToks) {
+    if (!isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts())) {
+      Run.push_back(Tok);
+      continue;
+    }
+    if (!FlushRun())
+      return ExprError();
+    Diag(Tok.getLocation(), diag::ext_string_literal_from_predefined)
+        << Tok.getKind();
+    ExprResult PE =
+        BuildPredefinedExpr(Tok.getLocation(), getPredefinedExprKind(Tok.getKind()));
+    if (PE.isInvalid())
+      return ExprError();
+    Parts.push_back(PE.get());
+  }
+  if (!FlushRun())
+    return ExprError();
+
+  return BuildMSCompositeStringLiteral(Parts, *Kind,
+                                       StringToks.front().getLocation(),
+                                       StringToks.back().getEndLoc());
+}
+
 ExprResult
 Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
   assert(!StringToks.empty() && "Must have at least one string!");
 
   // StringToks needs backing storage as it doesn't hold array elements itself
   std::vector<Token> ExpandedToks;
-  if (getLangOpts().MicrosoftExt)
+  if (getLangOpts().MicrosoftExt) {
+    // Function-local predefined macros (__FUNCTION__ and friends) participate
+    // in string literal concatenation in Microsoft mode. Their value depends
+    // on the enclosing function, so in a dependent context we must defer them
+    // to instantiation rather than expanding them here. Outside a template the
+    // eager expansion below is already correct and is kept as-is.
+    bool HasFunctionLocalMacro =
+        llvm::any_of(StringToks, [&](const Token &Tok) {
+          return isFunctionLocalStringLiteralMacro(Tok.getKind(),
+                                                   getLangOpts());
+        });
+    if (HasFunctionLocalMacro) {
+      Decl *CurrentDecl = getPredefinedExprDecl(CurContext);
+      if (CurrentDecl && cast<DeclContext>(CurrentDecl)->isDependentContext())
+        return BuildDependentMSStringConcatenation(StringToks, UDLScope);
+    }
     StringToks = ExpandedToks = ExpandFunctionLocalPredefinedMacros(StringToks);
+  }
 
   StringLiteralParser Literal(
       StringToks, PP, StringLiteralEvalMethod::Evaluated, CA_ToLiteralEncoding);

@@ -7396,6 +7396,22 @@ public:
       SourceLocation UDSuffixLoc, Scope *UDLScope,
       ArrayRef<SourceLocation> StringTokLocs);
 
+  /// BuildMSCompositeStringLiteral - Build a Microsoft string literal
+  /// concatenation from \p Parts, each a StringLiteral or a PredefinedExpr.
+  /// If any part is still dependent this produces a MSCompositeStringLiteral
+  /// to be re-evaluated at instantiation; otherwise the parts are folded into
+  /// a plain StringLiteral.
+  ExprResult BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
+                                           StringLiteralKind Kind,
+                                           SourceLocation BeginLoc,
+                                           SourceLocation EndLoc);
+
+  /// BuildDependentMSStringConcatenation - Handle a string literal
+  /// concatenation containing function-local predefined macros in a dependent
+  /// context, deferring their expansion to template instantiation.
+  ExprResult BuildDependentMSStringConcatenation(ArrayRef<Token> StringToks,
+                                                 Scope *UDLScope);
+
   ExprResult ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks);
 
   /// ControllingExprOrType is either an opaque pointer coming out of a
