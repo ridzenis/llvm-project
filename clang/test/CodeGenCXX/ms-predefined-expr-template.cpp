@@ -4,8 +4,11 @@
 
 // A function-local predefined identifier that participates in string literal
 // concatenation must be re-evaluated at template instantiation, so that it
-// names the specialization rather than the template pattern. This matches
-// MSVC. See GH27402.
+// names the specialization rather than the template pattern. See GH27402.
+//
+// The expected values below were verified against MSVC 19.latest, which emits
+// 'A<int>::concatenated', 'A<int>::alone' and 'A<char>::concatenated' for the
+// three cases here.
 
 template <class T> struct A {
   static const char *concatenated() { return "" __FUNCTION__; }
