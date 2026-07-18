@@ -15,6 +15,8 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/LexDiagnostic.h"
+#include "clang/Lex/LiteralSupport.h"
+#include "clang/Lex/ScratchBuffer.h"
 #include "clang/Lex/MacroInfo.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
@@ -693,6 +695,83 @@ void Preprocessor::HandleMicrosoftCommentPaste(Token &Tok) {
   // active (an active lexer would return EOD at EOF if there was no \n in
   // preprocessor directive mode), so just return EOF as our token.
   assert(!FoundLexer && "Lexer should return EOD before EOF in PP mode");
+}
+
+/// Add leading space to \p B if \p A is an identifier or a literal, so that the
+/// two do not run together when the tokens are printed.
+static void SeparateFromPrimaryToken(const Token &A, Token &B) {
+  B.setFlagValue(Token::LeadingSpace, A.isAnyIdentifier() || A.isLiteral());
+}
+
+void Preprocessor::ExpandFunctionLocalMacro(SmallVectorImpl<Token> &TS,
+                                            const Token &Tok) {
+  assert(isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts()));
+
+  Token &FStrExp = TS.emplace_back();
+  FStrExp.startToken();
+  FStrExp.setKind(tok::identifier);
+  FStrExp.setIdentifierInfo(Ident__FSTREXP);
+  FStrExp.setLocation(Tok.getLocation());
+  FStrExp.setLength(Ident__FSTREXP->getLength());
+  if (TS.size() >= 2)
+    SeparateFromPrimaryToken(TS[TS.size() - 2], FStrExp);
+
+  TS.push_back(Tok);
+  TS.back().setFlag(Token::LeadingSpace);
+}
+
+bool Preprocessor::HandleMicrosoftFStrExpPaste(MutableArrayRef<Token> Tokens,
+                                               Token *FStrExpToken) {
+  assert(Tokens.begin() + 2 <= FStrExpToken);
+  assert(FStrExpToken + 1 < Tokens.end());
+
+  Token *TS = FStrExpToken - 2;
+
+  // The paste and its replacement can only occur inside a macro expansion.
+  if (!CurTokenLexer)
+    return false;
+
+  if (!TS[0].is(tok::identifier) || !TS[1].is(tok::hashhash) ||
+      !TS[2].is(tok::identifier) ||
+      TS[2].getIdentifierInfo() != Ident__FSTREXP ||
+      !isFunctionLocalStringLiteralMacro(TS[3].getKind(), getLangOpts()))
+    return false;
+
+  tok::TokenKind Prefix =
+      llvm::StringSwitch<tok::TokenKind>(TS[0].getIdentifierInfo()->getName())
+          .Case("u8", tok::kw___lPREFIX)
+          .Case("L", tok::kw___LPREFIX)
+          .Case("u", tok::kw___uPREFIX)
+          .Case("U", tok::kw___UPREFIX)
+          .Default(tok::unknown);
+
+  if (Prefix == tok::unknown)
+    return false;
+
+  auto ReplaceTok = [&](Token &T, tok::TokenKind Kind, StringRef Spelling) {
+    const char *Buf;
+    SourceLocation SpellingLoc =
+        ScratchBuf->getToken(Spelling.data(), Spelling.size(), Buf);
+    SourceLocation ExpandLoc = T.getLocation();
+    SourceLocation Loc = SourceMgr.createMacroArgExpansionLoc(
+        SpellingLoc, ExpandLoc, T.getLength());
+
+    T.startToken();
+    T.setKind(Kind);
+    T.setLength(Spelling.size());
+    T.setLocation(Loc);
+  };
+
+  ReplaceTok(TS[0], Prefix, tok::getKeywordSpelling(Prefix));
+  ReplaceTok(TS[1], tok::l_paren, tok::getPunctuatorSpelling(tok::l_paren));
+  TS[2] = TS[3];
+  TS[2].clearFlag(Token::TokenFlags(~0)); // clear all flags
+  ReplaceTok(TS[3], tok::r_paren, tok::getPunctuatorSpelling(tok::r_paren));
+
+  if (TS > Tokens.begin())
+    SeparateFromPrimaryToken(TS[-1], TS[0]);
+
+  return true;
 }
 
 void Preprocessor::EnterSubmodule(Module *M, SourceLocation ImportLoc,

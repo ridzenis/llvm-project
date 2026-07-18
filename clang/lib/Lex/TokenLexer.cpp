@@ -19,6 +19,7 @@
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Lex/LexDiagnostic.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/LiteralSupport.h"
 #include "clang/Lex/MacroArgs.h"
 #include "clang/Lex/MacroInfo.h"
 #include "clang/Lex/Preprocessor.h"
@@ -468,14 +469,23 @@ void TokenLexer::ExpandFunctionArguments() {
       // If the arg token expanded into anything, append it.
       if (ResultArgToks->isNot(tok::eof)) {
         size_t FirstResult = ResultToks.size();
-        unsigned NumToks = MacroArgs::getArgLength(ResultArgToks);
-        ResultToks.append(ResultArgToks, ResultArgToks+NumToks);
+        // In Microsoft mode a function-local string literal macro is preceded
+        // by the internal __FSTREXP marker, so that a later paste of an
+        // encoding prefix onto it can be recognized and rewritten.
+        for (const Token *AT = ResultArgToks; AT->isNot(tok::eof); ++AT) {
+          if (isFunctionLocalStringLiteralMacro(AT->getKind(),
+                                                PP.getLangOpts()))
+            PP.ExpandFunctionLocalMacro(ResultToks, *AT);
+          else
+            ResultToks.push_back(*AT);
+        }
 
         // In Microsoft-compatibility mode, we follow MSVC's preprocessing
         // behavior by not considering single commas from nested macro
         // expansions as argument separators. Set a flag on the token so we can
         // test for this later when the macro expansion is processed.
-        if (PP.getLangOpts().MSVCCompat && NumToks == 1 &&
+        if (PP.getLangOpts().MSVCCompat &&
+            ResultToks.size() - FirstResult == 1 &&
             ResultToks.back().is(tok::comma))
           ResultToks.back().setFlag(Token::IgnoredComma);
 
@@ -566,6 +576,14 @@ void TokenLexer::ExpandFunctionArguments() {
         ResultToks[ResultToks.size() - NumToks].setFlagValue(
             Token::LeadingSpace, NextTokGetsSpace);
       }
+
+      // In Microsoft mode, a paste of an encoding prefix onto __FSTREXP
+      // followed by a function-local macro becomes the corresponding
+      // __xPREFIX(...) form, matching MSVC.
+      if (PP.getLangOpts().MicrosoftExt && PasteBefore && NumToks >= 2 &&
+          ResultToks.size() >= NumToks + 2)
+        PP.HandleMicrosoftFStrExpPaste(ResultToks,
+                                       ResultToks.end() - NumToks);
 
       NextTokGetsSpace = false;
       continue;

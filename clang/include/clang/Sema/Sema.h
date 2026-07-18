@@ -7417,7 +7417,8 @@ public:
   /// __xPREFIX casts.
   ExprResult BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
                                 bool Unevaluated, MSStringConcatState &St,
-                                StringLiteralKind &OutKind);
+                                StringLiteralKind &OutKind,
+                                bool IsCastOperand = false);
 
   /// BuildMSStringConcatenation - Handle a string literal concatenation
   /// containing function-local predefined macros and/or __xPREFIX casts,

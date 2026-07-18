@@ -355,9 +355,11 @@ void Preprocessor::RegisterBuiltinMacros() {
   if (getLangOpts().MicrosoftExt) {
     Ident__identifier = RegisterBuiltinMacro("__identifier");
     Ident__pragma = RegisterBuiltinMacro("__pragma");
+    Ident__FSTREXP = RegisterBuiltinMacro("__FSTREXP");
   } else {
     Ident__identifier = nullptr;
     Ident__pragma = nullptr;
+    Ident__FSTREXP = nullptr;
   }
 
   // Clang Extensions.
@@ -2046,6 +2048,10 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
       Diag(LParenLoc, diag::note_matching) << tok::l_paren;
     }
     return;
+  } else if (II == Ident__FSTREXP) {
+    // __FSTREXP is an internal marker used to recognize a paste of an encoding
+    // prefix onto a function-local macro; it expands to nothing.
+    return Lex(Tok);
   } else if (II == Ident__is_target_arch) {
     EvaluateFeatureLikeBuiltinMacro(
         OS, Tok, II, *this, false,

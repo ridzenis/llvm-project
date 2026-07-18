@@ -2469,11 +2469,13 @@ resolvePartKinds(Sema &S, ArrayRef<StringLiteralKind> PartKinds,
 /// separate AST node.
 ExprResult Sema::BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
                                     bool Unevaluated, MSStringConcatState &St,
-                                    StringLiteralKind &OutKind) {
+                                    StringLiteralKind &OutKind,
+                                    bool IsCastOperand) {
   SmallVector<Expr *, 4> Parts;
   SmallVector<StringLiteralKind, 4> PartKinds;
   SmallVector<SourceLocation, 4> PartLocs;
   SmallVector<Token, 4> Run;
+  SmallVector<const Token *, 2> PendingPredefWarnings;
 
   SourceLocation BeginLoc =
       Pos < Toks.size() ? Toks[Pos].getLocation() : SourceLocation();
@@ -2551,7 +2553,8 @@ ExprResult Sema::BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
       ++Pos; // '('
 
       StringLiteralKind InnerKind;
-      ExprResult Inner = BuildMSStringGroup(Toks, Pos, Unevaluated, St, InnerKind);
+      ExprResult Inner = BuildMSStringGroup(Toks, Pos, Unevaluated, St,
+                                            InnerKind, /*IsCastOperand=*/true);
       if (Inner.isInvalid())
         return ExprError();
 
@@ -2578,8 +2581,10 @@ ExprResult Sema::BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
       FlushRun();
       if (St.Failed)
         return ExprError();
-      Diag(Tok.getLocation(), diag::ext_string_literal_from_predefined)
-          << Tok.getKind();
+      // Only warn when the identifier really is being concatenated with
+      // something; a lone __FUNCTION__, including as the sole operand of an
+      // encoding cast, is not the non-standard behavior this warns about.
+      PendingPredefWarnings.push_back(&Tok);
       ExprResult PE = BuildPredefinedExpr(Tok.getLocation(),
                                           getPredefinedExprKind(Tok.getKind()));
       if (PE.isInvalid())
@@ -2612,6 +2617,16 @@ ExprResult Sema::BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
     return ExprError();
   if (Parts.empty())
     return ExprError(Diag(BeginLoc, diag::err_expected) << "string literal");
+
+  // A predefined identifier that is the sole operand of an encoding cast is
+  // not being expanded into a concatenation, and MSVC supports that form
+  // natively, so it is not what this extension warning is about. Emitted
+  // before any encoding-conflict diagnostic below, matching the order the
+  // token-level expansion used to produce.
+  if (!(IsCastOperand && Parts.size() == 1))
+    for (const Token *T : PendingPredefWarnings)
+      Diag(T->getLocation(), diag::ext_string_literal_from_predefined)
+          << T->getKind();
 
   if (Unevaluated) {
     OutKind = StringLiteralKind::Unevaluated;

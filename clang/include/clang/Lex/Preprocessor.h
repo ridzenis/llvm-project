@@ -218,6 +218,7 @@ class Preprocessor {
   IdentifierInfo *Ident__COUNTER__;                // __COUNTER__
   IdentifierInfo *Ident_Pragma, *Ident__pragma;    // _Pragma, __pragma
   IdentifierInfo *Ident__identifier;               // __identifier
+  IdentifierInfo *Ident__FSTREXP;                  // __FSTREXP
   IdentifierInfo *Ident__VA_ARGS__;                // __VA_ARGS__
   IdentifierInfo *Ident__VA_OPT__;                 // __VA_OPT__
   IdentifierInfo *Ident__has_feature;              // __has_feature
@@ -2336,6 +2337,23 @@ public:
   /// mode, this method handles updating the current state, returning the
   /// token on the next source line.
   void HandleMicrosoftCommentPaste(Token &Tok);
+
+  /// Prepend __FSTREXP to a function-local string literal macro token (e.g.
+  /// __FUNCTION__) as it is substituted into a macro argument, so that a
+  /// subsequent paste of an encoding prefix can be recognized.
+  void ExpandFunctionLocalMacro(SmallVectorImpl<Token> &TS, const Token &Tok);
+
+  /// In Microsoft compatibility mode, rewrite a paste of a string literal
+  /// encoding prefix (L, u8, u, U) onto __FSTREXP followed by a function-local
+  /// macro into the corresponding __xPREFIX form:
+  /// \verbatim
+  ///         L##__FSTREXP   __FUNCTION__
+  ///         || |           |
+  ///         vv v           v
+  /// __LPREFIX( __FUNCTION__)
+  /// \endverbatim
+  bool HandleMicrosoftFStrExpPaste(MutableArrayRef<Token> Tokens,
+                                   Token *FStrExpToken);
 
   //===--------------------------------------------------------------------===//
   // Preprocessor callback methods.  These are invoked by a lexer as various
