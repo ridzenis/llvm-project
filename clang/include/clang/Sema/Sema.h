@@ -7389,17 +7389,20 @@ public:
   ExprResult BuildStringLiteralOperatorCall(
       StringLiteral *Lit, QualType CharTy, IdentifierInfo *UDSuffix,
       SourceLocation UDSuffixLoc, Scope *UDLScope,
-      ArrayRef<SourceLocation> StringTokLocs);
+      ArrayRef<SourceLocation> StringTokLocs,
+      std::optional<ArrayRef<NamedDecl *>> PreFoundCandidates = std::nullopt);
 
   /// BuildMSCompositeStringLiteral - Build a Microsoft string literal
   /// concatenation from \p Parts, each a StringLiteral or a PredefinedExpr.
   /// If any part is still dependent this produces a MSCompositeStringLiteral
   /// to be re-evaluated at instantiation; otherwise the parts are folded into
   /// a plain StringLiteral.
-  ExprResult BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
-                                           StringLiteralKind Kind, bool Pascal,
-                                           SourceLocation BeginLoc,
-                                           SourceLocation EndLoc);
+  ExprResult BuildMSCompositeStringLiteral(
+      ArrayRef<Expr *> Parts, StringLiteralKind Kind, bool Pascal,
+      SourceLocation BeginLoc, SourceLocation EndLoc,
+      IdentifierInfo *UDSuffix = nullptr,
+      SourceLocation UDSuffixLoc = SourceLocation(),
+      ArrayRef<NamedDecl *> UDLCandidates = {});
 
   ExprResult BuildMSCompositeStringLiteral(Expr *Part, StringLiteralKind Kind,
                                            bool Pascal, SourceLocation BeginLoc,
@@ -9837,7 +9840,8 @@ public:
   LookupLiteralOperator(Scope *S, LookupResult &R, ArrayRef<QualType> ArgTys,
                         bool AllowRaw, bool AllowTemplate,
                         bool AllowStringTemplate, bool DiagnoseMissing,
-                        StringLiteral *StringLit = nullptr);
+                        StringLiteral *StringLit = nullptr,
+                        bool AlreadyLookedUp = false);
 
   void ArgumentDependentLookup(DeclarationName Name, SourceLocation Loc,
                                ArrayRef<Expr *> Args, ADLResult &Functions);

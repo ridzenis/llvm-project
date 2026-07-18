@@ -728,11 +728,16 @@ void ASTStmtWriter::VisitMSCompositeStringLiteral(
   // Write the number of parts first so the reader can allocate the trailing
   // storage before reading the rest of the record.
   Record.push_back(E->getNumParts());
+  Record.push_back(E->getNumUDLCandidates());
   Record.push_back(llvm::to_underlying(E->getKind()));
   Record.AddSourceLocation(E->getBeginLoc());
   Record.AddSourceLocation(E->getEndLoc());
+  Record.AddIdentifierRef(E->getUDSuffix());
+  Record.AddSourceLocation(E->getUDSuffixLoc());
   for (Expr *Part : E->getParts())
     Record.AddStmt(Part);
+  for (NamedDecl *D : E->getUDLCandidates())
+    Record.AddDeclRef(D);
   Code = serialization::EXPR_MS_COMPOSITE_STRING_LITERAL;
 }
 

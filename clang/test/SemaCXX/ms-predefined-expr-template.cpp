@@ -22,17 +22,16 @@ template <class T> struct BadConcat {
   }
 };
 
-// A ud-suffix on a deferred concatenation is not supported: selecting the
-// literal operator needs the final contents and length, which are not known
-// until instantiation.
+// A ud-suffix on a deferred concatenation works: the candidate literal
+// operators are recorded at the point of definition, per two-phase lookup, and
+// the selection is finished once the contents are known at instantiation.
 using size_t = __SIZE_TYPE__;
 constexpr size_t operator""_len(const char *, size_t len) { return len; }
 
-template <class T> struct BadUDL {
-  static size_t f() {
-    return "a" __FUNCTION__ "b"_len; // expected-error {{user-defined literal suffix cannot be applied to a string literal concatenated with a predefined identifier in a template}}
-  }
+template <class T> struct OkUDL {
+  static constexpr size_t f() { return "a" __FUNCTION__ "b"_len; }
 };
+static_assert(OkUDL<int>::f() == sizeof("aOkUDL<int>::fb") - 1, "");
 
 // Outside a template the ud-suffix path is unaffected.
 size_t ok_udl() { return "a" __FUNCTION__ "b"_len; }

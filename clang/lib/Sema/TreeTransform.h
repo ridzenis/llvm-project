@@ -2770,12 +2770,13 @@ public:
   ///
   /// By default, performs semantic analysis to build the new expression.
   /// Subclasses may override this routine to provide different behavior.
-  ExprResult RebuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
-                                             StringLiteralKind Kind,
-                                             SourceLocation BeginLoc,
-                                             SourceLocation EndLoc) {
-    return getSema().BuildMSCompositeStringLiteral(Parts, Kind, /*Pascal=*/false,
-                                                   BeginLoc, EndLoc);
+  ExprResult RebuildMSCompositeStringLiteral(
+      ArrayRef<Expr *> Parts, StringLiteralKind Kind, SourceLocation BeginLoc,
+      SourceLocation EndLoc, IdentifierInfo *UDSuffix,
+      SourceLocation UDSuffixLoc, ArrayRef<NamedDecl *> UDLCandidates) {
+    return getSema().BuildMSCompositeStringLiteral(
+        Parts, Kind, /*Pascal=*/false, BeginLoc, EndLoc, UDSuffix, UDSuffixLoc,
+        UDLCandidates);
   }
 
   /// Build a new expression that references a declaration.
@@ -13440,7 +13441,8 @@ ExprResult TreeTransform<Derived>::TransformMSCompositeStringLiteral(
   }
 
   return getDerived().RebuildMSCompositeStringLiteral(
-      Parts, E->getKind(), E->getBeginLoc(), E->getEndLoc());
+      Parts, E->getKind(), E->getBeginLoc(), E->getEndLoc(), E->getUDSuffix(),
+      E->getUDSuffixLoc(), E->getUDLCandidates());
 }
 
 template<typename Derived>

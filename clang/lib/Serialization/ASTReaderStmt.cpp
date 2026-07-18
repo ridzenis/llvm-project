@@ -635,14 +635,18 @@ void ASTStmtReader::VisitPredefinedExpr(PredefinedExpr *E) {
 void ASTStmtReader::VisitMSCompositeStringLiteral(
     MSCompositeStringLiteral *E) {
   VisitExpr(E);
-  // NumParts was already read by ReadStmtFromStream in order to allocate the
-  // trailing storage; skip over it here.
-  Record.skipInts(1);
+  // The counts were already read by ReadStmtFromStream in order to allocate
+  // the trailing storage; skip over them here.
+  Record.skipInts(2);
   E->MSCompositeStringLiteralBits.Kind = Record.readInt();
   E->BeginLoc = readSourceLocation();
   E->EndLoc = readSourceLocation();
+  E->UDSuffix = Record.readIdentifier();
+  E->UDSuffixLoc = readSourceLocation();
   for (unsigned I = 0, N = E->getNumParts(); I != N; ++I)
-    E->getTrailingObjects()[I] = Record.readSubExpr();
+    E->getTrailingObjects<Stmt *>()[I] = Record.readSubExpr();
+  for (unsigned I = 0, N = E->getNumUDLCandidates(); I != N; ++I)
+    E->getTrailingObjects<NamedDecl *>()[I] = readDeclAs<NamedDecl>();
 }
 
 void ASTStmtReader::VisitDeclRefExpr(DeclRefExpr *E) {
@@ -3294,7 +3298,8 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
     case EXPR_MS_COMPOSITE_STRING_LITERAL:
       S = MSCompositeStringLiteral::CreateEmpty(
           Context,
-          /*NumParts=*/Record[ASTStmtReader::NumExprFields]);
+          /*NumParts=*/Record[ASTStmtReader::NumExprFields],
+          /*NumUDLCandidates=*/Record[ASTStmtReader::NumExprFields + 1]);
       break;
 
     case EXPR_PREDEFINED:

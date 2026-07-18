@@ -2387,18 +2387,18 @@ ExprResult Sema::BuildMSCompositeStringLiteral(Expr *Part,
                                        BeginLoc, EndLoc);
 }
 
-ExprResult Sema::BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
-                                               StringLiteralKind Kind,
-                                               bool Pascal,
-                                               SourceLocation BeginLoc,
-                                               SourceLocation EndLoc) {
+ExprResult Sema::BuildMSCompositeStringLiteral(
+    ArrayRef<Expr *> Parts, StringLiteralKind Kind, bool Pascal,
+    SourceLocation BeginLoc, SourceLocation EndLoc, IdentifierInfo *UDSuffix,
+    SourceLocation UDSuffixLoc, ArrayRef<NamedDecl *> UDLCandidates) {
   assert(!Parts.empty() && "Must have at least one part!");
 
   // If anything is still dependent we cannot fold yet; keep the parts around
   // for TreeTransform to re-evaluate at instantiation.
   if (llvm::any_of(Parts, [](const Expr *E) { return E->isTypeDependent(); }))
     return MSCompositeStringLiteral::Create(Context, Context.DependentTy, Parts,
-                                            Kind, BeginLoc, EndLoc);
+                                            Kind, BeginLoc, EndLoc, UDSuffix,
+                                            UDSuffixLoc, UDLCandidates);
 
   // Everything is concrete now: fold into a plain StringLiteral.
   QualType CharTy = getCharTypeForStringKind(*this, Kind, Pascal);
@@ -2426,8 +2426,17 @@ ExprResult Sema::BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
   if (Kind != StringLiteralKind::Unevaluated)
     StrTy = Context.getStringLiteralArrayType(CharTy,
                                               Bytes.size() / CharByteWidth);
-  return StringLiteral::Create(Context, Bytes, Kind, Pascal, StrTy,
-                               {BeginLoc, EndLoc});
+  StringLiteral *Lit = StringLiteral::Create(Context, Bytes, Kind, Pascal,
+                                             StrTy, {BeginLoc, EndLoc});
+  if (!UDSuffix)
+    return Lit;
+
+  // Finish a ud-suffix that was deferred because the contents were dependent.
+  // The candidates were found by unqualified lookup at the point of
+  // definition, so only the filtering and call construction remain.
+  return BuildStringLiteralOperatorCall(Lit, CharTy, UDSuffix, UDSuffixLoc,
+                                        /*UDLScope=*/nullptr, {BeginLoc},
+                                        UDLCandidates);
 }
 
 /// Resolve the kind of a concatenation from the kinds of its parts, using the
@@ -2659,13 +2668,24 @@ ExprResult Sema::BuildMSStringConcatenation(ArrayRef<Token> StringToks,
   if (Unevaluated)
     return ExprError(Diag(St.UDSuffixLoc, diag::err_invalid_string_udl));
 
-  // The literal operator is selected using the literal's contents and length,
-  // which are not known until any predefined macros have been re-evaluated.
-  auto *Lit = dyn_cast<StringLiteral>(Result.get());
-  if (!Lit)
-    return ExprError(
-        Diag(St.UDSuffixLoc, diag::err_ms_composite_string_udl_in_template));
+  // Selecting the literal operator needs the folded contents and length, which
+  // are not known until any predefined macros have been re-evaluated. Record
+  // the candidates found now, at the point of definition, and finish the
+  // selection at instantiation. Per two-phase lookup this is the right set:
+  // the operator name is not dependent.
+  if (auto *Composite = dyn_cast<MSCompositeStringLiteral>(Result.get())) {
+    DeclarationName OpName =
+        Context.DeclarationNames.getCXXLiteralOperatorName(St.UDSuffix);
+    LookupResult R(*this, OpName, St.UDSuffixLoc, LookupOrdinaryName);
+    LookupName(R, UDLScope);
+    SmallVector<NamedDecl *, 4> Candidates(R.begin(), R.end());
+    return MSCompositeStringLiteral::Create(
+        Context, Context.DependentTy, Composite->getParts(),
+        Composite->getKind(), Composite->getBeginLoc(),
+        Composite->getEndLoc(), St.UDSuffix, St.UDSuffixLoc, Candidates);
+  }
 
+  auto *Lit = cast<StringLiteral>(Result.get());
   SmallVector<SourceLocation, 4> AllLocs;
   for (const Token &Tok : StringToks)
     AllLocs.push_back(Tok.getLocation());
@@ -2777,9 +2797,11 @@ Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
 ExprResult Sema::BuildStringLiteralOperatorCall(
     StringLiteral *Lit, QualType CharTy, IdentifierInfo *UDSuffix,
     SourceLocation UDSuffixLoc, Scope *UDLScope,
-    ArrayRef<SourceLocation> StringTokLocs) {
-  // Make sure we're allowed user-defined literals here.
-  if (!UDLScope)
+    ArrayRef<SourceLocation> StringTokLocs,
+    std::optional<ArrayRef<NamedDecl *>> PreFoundCandidates) {
+  // Make sure we're allowed user-defined literals here. A deferred suffix
+  // carries its own candidates and so does not need a Scope.
+  if (!UDLScope && !PreFoundCandidates)
     return ExprError(Diag(UDSuffixLoc, diag::err_invalid_string_udl));
 
   QualType StrTy = Lit->getType();
@@ -2798,10 +2820,15 @@ ExprResult Sema::BuildStringLiteralOperatorCall(
   };
 
   LookupResult R(*this, OpName, UDSuffixLoc, LookupOrdinaryName);
+  if (PreFoundCandidates)
+    for (NamedDecl *D : *PreFoundCandidates)
+      R.addDecl(D);
   switch (LookupLiteralOperator(UDLScope, R, ArgTy,
                                 /*AllowRaw*/ false, /*AllowTemplate*/ true,
                                 /*AllowStringTemplatePack*/ true,
-                                /*DiagnoseMissing*/ true, Lit)) {
+                                /*DiagnoseMissing*/ true, Lit,
+                                /*AlreadyLookedUp*/ PreFoundCandidates
+                                    .has_value())) {
 
   case LOLR_Cooked: {
     llvm::APInt Len(Context.getIntWidth(SizeType), Lit->getLength());

@@ -3691,8 +3691,10 @@ Sema::LiteralOperatorLookupResult
 Sema::LookupLiteralOperator(Scope *S, LookupResult &R,
                             ArrayRef<QualType> ArgTys, bool AllowRaw,
                             bool AllowTemplate, bool AllowStringTemplatePack,
-                            bool DiagnoseMissing, StringLiteral *StringLit) {
-  LookupName(R, S);
+                            bool DiagnoseMissing, StringLiteral *StringLit,
+                            bool AlreadyLookedUp) {
+  if (!AlreadyLookedUp)
+    LookupName(R, S);
   assert(R.getResultKind() != LookupResultKind::Ambiguous &&
          "literal operator lookup can't be ambiguous");
 

@@ -2103,33 +2103,63 @@ public:
 /// by CodeGen, the constant evaluators, or the static analyzer.
 class MSCompositeStringLiteral final
     : public Expr,
-      private llvm::TrailingObjects<MSCompositeStringLiteral, Stmt *> {
+      private llvm::TrailingObjects<MSCompositeStringLiteral, Stmt *,
+                                    NamedDecl *> {
   friend class ASTStmtReader;
   friend TrailingObjects;
 
   /// The parts of the concatenation, each either a StringLiteral or a
-  /// PredefinedExpr, in source order.
+  /// PredefinedExpr, in source order, followed by the candidate literal
+  /// operators for the ud-suffix, if any.
 
   SourceLocation BeginLoc, EndLoc;
 
+  /// The ud-suffix applied to the whole concatenation, or null. Selecting the
+  /// literal operator needs the folded contents and length, so it is deferred
+  /// to instantiation; the candidates are those found by unqualified lookup at
+  /// the point of definition, per two-phase lookup.
+  IdentifierInfo *UDSuffix = nullptr;
+  SourceLocation UDSuffixLoc;
+
+  /// Number of trailing NamedDecl * candidates for UDSuffix.
+  unsigned NumUDLCandidates = 0;
+
+  size_t numTrailingObjects(OverloadToken<Stmt *>) const {
+    return getNumParts();
+  }
+
   MSCompositeStringLiteral(QualType Ty, ArrayRef<Expr *> Parts,
                            StringLiteralKind Kind, SourceLocation BeginLoc,
-                           SourceLocation EndLoc);
+                           SourceLocation EndLoc, IdentifierInfo *UDSuffix,
+                           SourceLocation UDSuffixLoc,
+                           ArrayRef<NamedDecl *> UDLCandidates);
 
-  MSCompositeStringLiteral(EmptyShell Empty, unsigned NumParts);
+  MSCompositeStringLiteral(EmptyShell Empty, unsigned NumParts,
+                           unsigned NumUDLCandidates);
 
 public:
   /// Create a MSCompositeStringLiteral. At least one of \p Parts must be
   /// dependent; otherwise the caller should have folded them into a
   /// StringLiteral instead.
-  static MSCompositeStringLiteral *Create(const ASTContext &Ctx, QualType Ty,
-                                          ArrayRef<Expr *> Parts,
-                                          StringLiteralKind Kind,
-                                          SourceLocation BeginLoc,
-                                          SourceLocation EndLoc);
+  static MSCompositeStringLiteral *
+  Create(const ASTContext &Ctx, QualType Ty, ArrayRef<Expr *> Parts,
+         StringLiteralKind Kind, SourceLocation BeginLoc, SourceLocation EndLoc,
+         IdentifierInfo *UDSuffix = nullptr,
+         SourceLocation UDSuffixLoc = SourceLocation(),
+         ArrayRef<NamedDecl *> UDLCandidates = {});
 
   static MSCompositeStringLiteral *CreateEmpty(const ASTContext &Ctx,
-                                               unsigned NumParts);
+                                               unsigned NumParts,
+                                               unsigned NumUDLCandidates);
+
+  IdentifierInfo *getUDSuffix() const { return UDSuffix; }
+  SourceLocation getUDSuffixLoc() const { return UDSuffixLoc; }
+
+  unsigned getNumUDLCandidates() const { return NumUDLCandidates; }
+
+  ArrayRef<NamedDecl *> getUDLCandidates() const {
+    return ArrayRef(getTrailingObjects<NamedDecl *>(), getNumUDLCandidates());
+  }
 
   unsigned getNumParts() const {
     return MSCompositeStringLiteralBits.NumParts;
@@ -2141,13 +2171,14 @@ public:
   }
 
   ArrayRef<Expr *> getParts() {
-    return ArrayRef(reinterpret_cast<Expr **>(getTrailingObjects()),
+    return ArrayRef(reinterpret_cast<Expr **>(getTrailingObjects<Stmt *>()),
                     getNumParts());
   }
 
   ArrayRef<const Expr *> getParts() const {
-    return ArrayRef(reinterpret_cast<const Expr *const *>(getTrailingObjects()),
-                    getNumParts());
+    return ArrayRef(
+        reinterpret_cast<const Expr *const *>(getTrailingObjects<Stmt *>()),
+        getNumParts());
   }
 
   SourceLocation getBeginLoc() const { return BeginLoc; }
@@ -2158,12 +2189,13 @@ public:
   }
 
   child_range children() {
-    return child_range(getTrailingObjects(), getTrailingObjects() + getNumParts());
+    return child_range(getTrailingObjects<Stmt *>(),
+                       getTrailingObjects<Stmt *>() + getNumParts());
   }
 
   const_child_range children() const {
-    return const_child_range(getTrailingObjects(),
-                             getTrailingObjects() + getNumParts());
+    return const_child_range(getTrailingObjects<Stmt *>(),
+                             getTrailingObjects<Stmt *>() + getNumParts());
   }
 };
 
