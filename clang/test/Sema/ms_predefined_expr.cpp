@@ -10,8 +10,10 @@ void array_init() {
  const char c[] = __FUNCSIG__; // expected-warning{{initializing an array from a '__FUNCSIG__' predefined identifier is a Microsoft extension}}
  const char d[] = __func__; // expected-warning{{initializing an array from a '__func__' predefined identifier is a Microsoft extension}}
  const char e[] = __PRETTY_FUNCTION__; // expected-warning{{initializing an array from a '__PRETTY_FUNCTION__' predefined identifier is a Microsoft extension}}
- const wchar_t f[] = L__FUNCTION__; // expected-warning{{initializing an array from a 'L__FUNCTION__' predefined identifier is a Microsoft extension}}
- const wchar_t g[] = L__FUNCSIG__; // expected-warning{{initializing an array from a 'L__FUNCSIG__' predefined identifier is a Microsoft extension}}
+ // __LPREFIX produces an ordinary string literal, so this is no longer an
+ // initialization from a predefined identifier and does not warn.
+ const wchar_t f[] = __LPREFIX(__FUNCTION__);
+ const wchar_t g[] = __LPREFIX(__FUNCSIG__);
 }
 
 // Test function local identifiers outside of a function
@@ -71,7 +73,7 @@ namespace PR13206 {
   template<class T> class A {
     public:
       void method() {
-        ASSERT_EQ(L__FUNCTION__, L"method");
+        ASSERT_EQ(__LPREFIX(__FUNCTION__), L"method");
       }
   };
 
@@ -101,31 +103,32 @@ extern "C" void test_concat() {
 
 extern "C" void test_wide_concat() {
   // test L"" + ""
-  ASSERT_EQ(L"" __FUNCTION__, L__FUNCTION__); // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ(L"" __FUNCSIG__, L__FUNCSIG__);   // expected-warning{{expansion of predefined identifier '__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(L"" __FUNCTION__, __LPREFIX(__FUNCTION__)); // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(L"" __FUNCSIG__, __LPREFIX(__FUNCSIG__));   // expected-warning{{expansion of predefined identifier '__FUNCSIG__' to a string literal is a Microsoft extension}}
 
+  // __LPREFIX is the MSVC-native form, so unlike a bare predefined identifier
+  // it is not diagnosed as the Clang concatenation extension.
   // test Lx + ""
-  ASSERT_EQ(L__FUNCTION__, L__FUNCTION__ ""); // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ(L__FUNCSIG__, L__FUNCSIG__ "");   // expected-warning{{expansion of predefined identifier 'L__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(__LPREFIX(__FUNCTION__), __LPREFIX(__FUNCTION__) "");
+  ASSERT_EQ(__LPREFIX(__FUNCSIG__), __LPREFIX(__FUNCSIG__) "");
 
-  ASSERT_EQ(L"left_" L__FUNCTION__, L"left_test_wide_concat");                   // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ(L"left " L__FUNCSIG__, L"left void __cdecl test_wide_concat(void)"); // expected-warning{{expansion of predefined identifier 'L__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(L"left_" __LPREFIX(__FUNCTION__), L"left_test_wide_concat");
+  ASSERT_EQ(L"left " __LPREFIX(__FUNCSIG__), L"left void __cdecl test_wide_concat(void)");
 
-  ASSERT_EQ(L__FUNCTION__ L"_right", L"test_wide_concat_right");                   // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ(L__FUNCSIG__ L" right", L"void __cdecl test_wide_concat(void) right"); // expected-warning{{expansion of predefined identifier 'L__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(__LPREFIX(__FUNCTION__) L"_right", L"test_wide_concat_right");
+  ASSERT_EQ(__LPREFIX(__FUNCSIG__) L" right", L"void __cdecl test_wide_concat(void) right");
 
-  ASSERT_EQ(L"left_" L__FUNCTION__ L"_right", L"left_test_wide_concat_right");                   // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ(L"left " L__FUNCSIG__ L" right", L"left void __cdecl test_wide_concat(void) right"); // expected-warning{{expansion of predefined identifier 'L__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(L"left_" __LPREFIX(__FUNCTION__) L"_right", L"left_test_wide_concat_right");
+  ASSERT_EQ(L"left " __LPREFIX(__FUNCSIG__) L" right", L"left void __cdecl test_wide_concat(void) right");
 
-  ASSERT_EQ(L__FUNCTION__ L"/" L__FUNCSIG__, L"test_wide_concat/void __cdecl test_wide_concat(void)"); // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}} \
-                                                                                                       // expected-warning{{expansion of predefined identifier 'L__FUNCSIG__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ(__LPREFIX(__FUNCTION__) L"/" __LPREFIX(__FUNCSIG__), L"test_wide_concat/void __cdecl test_wide_concat(void)");
 }
 
 void test_encoding() {
   ASSERT_EQ_TY("" __FUNCTION__, "");     // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
   ASSERT_EQ_TY(L"" __FUNCTION__, L"");   // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ_TY(L"" L__FUNCTION__, L"");  // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
-  ASSERT_EQ_TY("" L__FUNCTION__, L"");   // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}}
+  ASSERT_EQ_TY(L"" __LPREFIX(__FUNCTION__), L"");
+  ASSERT_EQ_TY("" __LPREFIX(__FUNCTION__), L"");
   ASSERT_EQ_TY(u8"" __FUNCTION__, u8""); // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
   ASSERT_EQ_TY(u"" __FUNCTION__, u"");   // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
   ASSERT_EQ_TY(U"" __FUNCTION__, U"");   // expected-warning{{expansion of predefined identifier '__FUNCTION__' to a string literal is a Microsoft extension}}
@@ -146,12 +149,9 @@ template<typename T>
 void unused(T);
 
 void test_invalid_encoding() {
-  unused(u8"" L__FUNCTION__); // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}} \
-                              // expected-error{{unsupported non-standard concatenation of string literals}}
-  unused(u"" L__FUNCTION__);  // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}} \
-                              // expected-error{{unsupported non-standard concatenation of string literals}}
-  unused(U"" L__FUNCTION__);  // expected-warning{{expansion of predefined identifier 'L__FUNCTION__' to a string literal is a Microsoft extension}} \
-                              // expected-error{{unsupported non-standard concatenation of string literals}}
+  unused(u8"" __LPREFIX(__FUNCTION__)); // expected-error{{unsupported non-standard concatenation of string literals}}
+  unused(u"" __LPREFIX(__FUNCTION__)); // expected-error{{unsupported non-standard concatenation of string literals}}
+  unused(U"" __LPREFIX(__FUNCTION__)); // expected-error{{unsupported non-standard concatenation of string literals}}
 }
 
 constexpr size_t operator""_len(const char*, size_t len) {

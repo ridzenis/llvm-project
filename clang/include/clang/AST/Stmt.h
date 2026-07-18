@@ -411,7 +411,7 @@ protected:
     unsigned : NumExprBits;
 
     LLVM_PREFERRED_TYPE(PredefinedIdentKind)
-    unsigned Kind : 4;
+    unsigned Kind : 3;
 
     /// True if this PredefinedExpr has a trailing "StringLiteral *"
     /// for the predefined identifier.

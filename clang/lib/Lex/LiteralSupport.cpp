@@ -477,8 +477,7 @@ void clang::expandUCNs(SmallVectorImpl<char> &Buf, StringRef Input) {
 bool clang::isFunctionLocalStringLiteralMacro(tok::TokenKind K,
                                               const LangOptions &LO) {
   return LO.MicrosoftExt &&
-         (K == tok::kw___FUNCTION__ || K == tok::kw_L__FUNCTION__ ||
-          K == tok::kw___FUNCSIG__ || K == tok::kw_L__FUNCSIG__ ||
+         (K == tok::kw___FUNCTION__ || K == tok::kw___FUNCSIG__ ||
           K == tok::kw___FUNCDNAME__);
 }
 

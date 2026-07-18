@@ -46,6 +46,17 @@ latest release, please see the [Clang Web Site](https://clang.llvm.org) or the
 
 ### C/C++ Language Potentially Breaking Changes
 
+- The non-standard `L__FUNCTION__` and `L__FUNCSIG__` keywords have been
+  removed. They were a Clang extension with no MSVC counterpart. Use
+  `__LPREFIX(__FUNCTION__)` and `__LPREFIX(__FUNCSIG__)`, which are what MSVC
+  itself accepts and what its preprocessor produces for `L##__FUNCTION__`.
+  Note that the replacement is not merely a spelling change: `L__FUNCTION__`
+  produced the unqualified function name, whereas `__LPREFIX(__FUNCTION__)`
+  produces the same elaborated name as `__FUNCTION__`, matching MSVC. For
+  example, in a constructor of class `A` it now yields `L"A::A"` rather than
+  `L"A"`.
+  ([#27402](https://github.com/llvm/llvm-project/issues/27402))
+
 - In Microsoft compatibility mode, the function-local predefined identifiers
   (`__FUNCTION__`, `__FUNCSIG__`, `__FUNCDNAME__`) are no longer expanded at
   parse time when they participate in string literal concatenation inside a

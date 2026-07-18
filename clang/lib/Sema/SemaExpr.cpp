@@ -2104,10 +2104,6 @@ static PredefinedIdentKind getPredefinedExprKind(tok::TokenKind Kind) {
     return PredefinedIdentKind::FuncDName; // [MS]
   case tok::kw___FUNCSIG__:
     return PredefinedIdentKind::FuncSig; // [MS]
-  case tok::kw_L__FUNCTION__:
-    return PredefinedIdentKind::LFunction; // [MS]
-  case tok::kw_L__FUNCSIG__:
-    return PredefinedIdentKind::LFuncSig; // [MS]
   case tok::kw___PRETTY_FUNCTION__:
     return PredefinedIdentKind::PrettyFunction; // [GNU]
   }
@@ -2199,9 +2195,6 @@ ExprResult Sema::ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks) {
 /// contributes to a concatenation.
 static StringLiteralKind getPredefinedMacroStringKind(tok::TokenKind K) {
   switch (K) {
-  case tok::kw_L__FUNCTION__:
-  case tok::kw_L__FUNCSIG__:
-    return StringLiteralKind::Wide;
   default:
     return StringLiteralKind::Ordinary;
   }
@@ -4078,18 +4071,6 @@ ExprResult Sema::BuildDeclarationNameExpr(
   return E;
 }
 
-static void ConvertUTF8ToWideString(unsigned CharByteWidth, StringRef Source,
-                                    SmallString<32> &Target) {
-  Target.resize(CharByteWidth * (Source.size() + 1));
-  char *ResultPtr = &Target[0];
-  const llvm::UTF8 *ErrorPtr;
-  bool success =
-      llvm::ConvertUTF8toWide(CharByteWidth, Source, ResultPtr, ErrorPtr);
-  (void)success;
-  assert(success);
-  Target.resize(ResultPtr - &Target[0]);
-}
-
 ExprResult Sema::BuildPredefinedExpr(SourceLocation Loc,
                                      PredefinedIdentKind IK) {
   Decl *currentDecl = getPredefinedExprDecl(CurContext);
@@ -4109,29 +4090,13 @@ ExprResult Sema::BuildPredefinedExpr(SourceLocation Loc,
         IK == PredefinedIdentKind::Function && getLangOpts().MSVCCompat;
     auto Str =
         PredefinedExpr::ComputeName(IK, currentDecl, ForceElaboratedPrinting);
-    unsigned Length = Str.length();
-
-    llvm::APInt LengthI(32, Length + 1);
-    if (IK == PredefinedIdentKind::LFunction ||
-        IK == PredefinedIdentKind::LFuncSig) {
-      ResTy =
-          Context.adjustStringLiteralBaseType(Context.WideCharTy.withConst());
-      SmallString<32> RawChars;
-      ConvertUTF8ToWideString(Context.getTypeSizeInChars(ResTy).getQuantity(),
-                              Str, RawChars);
-      ResTy = Context.getConstantArrayType(ResTy, LengthI, nullptr,
-                                           ArraySizeModifier::Normal,
-                                           /*IndexTypeQuals*/ 0);
-      SL = StringLiteral::Create(Context, RawChars, StringLiteralKind::Wide,
-                                 /*Pascal*/ false, ResTy, Loc);
-    } else {
-      ResTy = Context.adjustStringLiteralBaseType(Context.CharTy.withConst());
-      ResTy = Context.getConstantArrayType(ResTy, LengthI, nullptr,
-                                           ArraySizeModifier::Normal,
-                                           /*IndexTypeQuals*/ 0);
-      SL = StringLiteral::Create(Context, Str, StringLiteralKind::Ordinary,
-                                 /*Pascal*/ false, ResTy, Loc);
-    }
+    llvm::APInt LengthI(32, Str.length() + 1);
+    ResTy = Context.adjustStringLiteralBaseType(Context.CharTy.withConst());
+    ResTy = Context.getConstantArrayType(ResTy, LengthI, nullptr,
+                                         ArraySizeModifier::Normal,
+                                         /*IndexTypeQuals*/ 0);
+    SL = StringLiteral::Create(Context, Str, StringLiteralKind::Ordinary,
+                               /*Pascal*/ false, ResTy, Loc);
   }
 
   return PredefinedExpr::Create(Context, Loc, ResTy, IK, LangOpts.MicrosoftExt,

@@ -696,14 +696,10 @@ StringRef PredefinedExpr::getIdentKindName(PredefinedIdentKind IK) {
     return "__FUNCTION__";
   case PredefinedIdentKind::FuncDName:
     return "__FUNCDNAME__";
-  case PredefinedIdentKind::LFunction:
-    return "L__FUNCTION__";
   case PredefinedIdentKind::PrettyFunction:
     return "__PRETTY_FUNCTION__";
   case PredefinedIdentKind::FuncSig:
     return "__FUNCSIG__";
-  case PredefinedIdentKind::LFuncSig:
-    return "L__FUNCSIG__";
   case PredefinedIdentKind::PrettyFunctionNoVirtual:
     break;
   }
@@ -767,16 +763,16 @@ std::string PredefinedExpr::ComputeName(PredefinedIdentKind IK,
         ((IK == PredefinedIdentKind::Func ||
           IK == PredefinedIdentKind ::Function) &&
          !LO.MSVCCompat);
-    bool IsLFunctionInMSVCCommpatEnv =
-        IK == PredefinedIdentKind::LFunction && LO.MSVCCompat;
-    bool IsFuncOrFunctionOrLFunctionOrFuncDName =
+    // Note: the MSVC-compatible case that used to appear here applied to
+    // L__FUNCTION__, which no longer exists. ForceElaboratedPrinting is set
+    // only for Function in an MSVC-compatible environment, which is exactly
+    // the case that must *not* take the simple-name path below.
+    bool IsFuncOrFunctionOrFuncDName =
         IK != PredefinedIdentKind::PrettyFunction &&
         IK != PredefinedIdentKind::PrettyFunctionNoVirtual &&
-        IK != PredefinedIdentKind::FuncSig &&
-        IK != PredefinedIdentKind::LFuncSig;
-    if ((ForceElaboratedPrinting &&
-         (IsFuncOrFunctionInNonMSVCCompatEnv || IsLFunctionInMSVCCommpatEnv)) ||
-        (!ForceElaboratedPrinting && IsFuncOrFunctionOrLFunctionOrFuncDName))
+        IK != PredefinedIdentKind::FuncSig;
+    if ((ForceElaboratedPrinting && IsFuncOrFunctionInNonMSVCCompatEnv) ||
+        (!ForceElaboratedPrinting && IsFuncOrFunctionOrFuncDName))
       return FD->getNameAsString();
 
     SmallString<256> Name;
@@ -825,8 +821,7 @@ std::string PredefinedExpr::ComputeName(PredefinedIdentKind IK,
     if (FD->hasWrittenPrototype())
       FT = dyn_cast<FunctionProtoType>(AFT);
 
-    if (IK == PredefinedIdentKind::FuncSig ||
-        IK == PredefinedIdentKind::LFuncSig) {
+    if (IK == PredefinedIdentKind::FuncSig) {
       switch (AFT->getCallConv()) {
       case CC_C: POut << "__cdecl "; break;
       case CC_X86StdCall: POut << "__stdcall "; break;
@@ -857,7 +852,6 @@ std::string PredefinedExpr::ComputeName(PredefinedIdentKind IK,
         if (FD->getNumParams()) POut << ", ";
         POut << "...";
       } else if ((IK == PredefinedIdentKind::FuncSig ||
-                  IK == PredefinedIdentKind::LFuncSig ||
                   !Context.getLangOpts().CPlusPlus) &&
                  !Decl->getNumParams()) {
         POut << "void";

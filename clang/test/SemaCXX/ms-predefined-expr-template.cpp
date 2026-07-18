@@ -6,7 +6,7 @@
 
 template <class T> struct Ok {
   static const char *f() { return "a" __FUNCTION__ "b"; }
-  static const wchar_t *w() { return L"a" L__FUNCTION__; }
+  static const wchar_t *w() { return L"a" __LPREFIX(__FUNCTION__); }
 };
 
 void use_ok() {
