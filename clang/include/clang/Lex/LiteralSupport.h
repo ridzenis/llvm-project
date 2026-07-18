@@ -43,6 +43,11 @@ void expandUCNs(SmallVectorImpl<char> &Buf, StringRef Input);
 /// string literals (only in Microsoft mode).
 bool isFunctionLocalStringLiteralMacro(tok::TokenKind K, const LangOptions &LO);
 
+/// Return true if the token is one of the Microsoft string-literal encoding
+/// casts (__LPREFIX and friends), which take a parenthesized
+/// string-literal-like operand and re-encode it.
+bool isMicrosoftStringCast(tok::TokenKind K, const LangOptions &LO);
+
 /// Return true if the token is a string literal, or a function local
 /// predefined macro, which expands to a string literal.
 bool tokenIsLikeStringLiteral(const Token &Tok, const LangOptions &LO);

@@ -482,9 +482,16 @@ bool clang::isFunctionLocalStringLiteralMacro(tok::TokenKind K,
           K == tok::kw___FUNCDNAME__);
 }
 
+bool clang::isMicrosoftStringCast(tok::TokenKind K, const LangOptions &LO) {
+  return LO.MicrosoftExt &&
+         (K == tok::kw___lPREFIX || K == tok::kw___LPREFIX ||
+          K == tok::kw___uPREFIX || K == tok::kw___UPREFIX);
+}
+
 bool clang::tokenIsLikeStringLiteral(const Token &Tok, const LangOptions &LO) {
   return tok::isStringLiteral(Tok.getKind()) ||
-         isFunctionLocalStringLiteralMacro(Tok.getKind(), LO);
+         isFunctionLocalStringLiteralMacro(Tok.getKind(), LO) ||
+         isMicrosoftStringCast(Tok.getKind(), LO);
 }
 
 static bool ProcessNumericUCNEscape(const char *ThisTokBegin,

@@ -1072,6 +1072,10 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       break;
     }
     [[fallthrough]]; // treat MS function local macros as concatenable strings
+  case tok::kw___lPREFIX:      // primary-expression: __lPREFIX '(' ... ')' [MS]
+  case tok::kw___LPREFIX:
+  case tok::kw___uPREFIX:
+  case tok::kw___UPREFIX:
   case tok::string_literal:    // primary-expression: string-literal
   case tok::wide_string_literal:
   case tok::utf8_string_literal:
@@ -3031,6 +3035,34 @@ ExprResult Parser::ParseStringLiteralExpression(bool AllowUserDefinedLiteral,
   SmallVector<Token, 4> StringToks;
 
   do {
+    if (isMicrosoftStringCast(Tok.getKind(), getLangOpts())) {
+      // Consume '__xPREFIX' '(' ... ')' verbatim into the token list. Sema
+      // recovers the group structure from it, so that nesting and the
+      // independent concatenation rules inside each group are handled in one
+      // place.
+      tok::TokenKind CastKind = Tok.getKind();
+      StringToks.push_back(Tok);
+      ConsumeAnyToken();
+      if (Tok.isNot(tok::l_paren)) {
+        Diag(Tok, diag::err_expected_lparen_after)
+            << tok::getKeywordSpelling(CastKind);
+        return ExprError();
+      }
+      unsigned Depth = 0;
+      do {
+        if (Tok.is(tok::eof)) {
+          Diag(Tok, diag::err_expected) << tok::r_paren;
+          return ExprError();
+        }
+        if (Tok.is(tok::l_paren))
+          ++Depth;
+        else if (Tok.is(tok::r_paren))
+          --Depth;
+        StringToks.push_back(Tok);
+        ConsumeAnyToken();
+      } while (Depth != 0);
+      continue;
+    }
     StringToks.push_back(Tok);
     ConsumeAnyToken();
   } while (tokenIsLikeStringLiteral(Tok, getLangOpts()));

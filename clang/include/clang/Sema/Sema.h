@@ -7401,9 +7401,28 @@ public:
                                            SourceLocation BeginLoc,
                                            SourceLocation EndLoc);
 
+  ExprResult BuildMSCompositeStringLiteral(Expr *Part, StringLiteralKind Kind,
+                                           bool Pascal, SourceLocation BeginLoc,
+                                           SourceLocation EndLoc);
+
+  /// State threaded through the groups of one Microsoft string concatenation.
+  struct MSStringConcatState {
+    IdentifierInfo *UDSuffix = nullptr;
+    SourceLocation UDSuffixLoc;
+    bool Pascal = false;
+    bool Failed = false;
+  };
+
+  /// BuildMSStringGroup - Build one concatenation group, recursing into
+  /// __xPREFIX casts.
+  ExprResult BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
+                                bool Unevaluated, MSStringConcatState &St,
+                                StringLiteralKind &OutKind);
+
   /// BuildMSStringConcatenation - Handle a string literal concatenation
-  /// containing function-local predefined macros, representing the macros as
-  /// PredefinedExprs so they are re-evaluated at template instantiation.
+  /// containing function-local predefined macros and/or __xPREFIX casts,
+  /// representing the macros as PredefinedExprs so they are re-evaluated at
+  /// template instantiation.
   ExprResult BuildMSStringConcatenation(ArrayRef<Token> StringToks,
                                         Scope *UDLScope, bool Unevaluated);
 

@@ -2164,7 +2164,9 @@ static ExprResult BuildCookedLiteralOperatorCall(Sema &S, Scope *Scope,
 ExprResult Sema::ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks) {
   if (getLangOpts().MicrosoftExt &&
       llvm::any_of(StringToks, [&](const Token &Tok) {
-        return isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts());
+        return isFunctionLocalStringLiteralMacro(Tok.getKind(),
+                                                 getLangOpts()) ||
+               isMicrosoftStringCast(Tok.getKind(), getLangOpts());
       }))
     return BuildMSStringConcatenation(StringToks, /*UDLScope=*/nullptr,
                                       /*Unevaluated=*/true);
@@ -2221,35 +2223,110 @@ static StringLiteralKind getTokenStringKind(tok::TokenKind K) {
   }
 }
 
-/// Compute the StringLiteralKind resulting from concatenating \p StringToks,
-/// applying the same rule as StringLiteralParser::init(): an ordinary literal
-/// is absorbed into any other kind, but two distinct non-ordinary kinds
-/// conflict. Returns std::nullopt (after diagnosing) on conflict.
-static std::optional<StringLiteralKind>
-resolveConcatenationKind(Sema &S, ArrayRef<Token> StringToks,
-                         const LangOptions &LO) {
-  StringLiteralKind Kind = StringLiteralKind::Ordinary;
-  for (const Token &Tok : StringToks) {
-    StringLiteralKind ThisKind =
-        isFunctionLocalStringLiteralMacro(Tok.getKind(), LO)
-            ? getPredefinedMacroStringKind(Tok.getKind())
-            : getTokenStringKind(Tok.getKind());
-    if (ThisKind == StringLiteralKind::Ordinary)
-      continue;
-    if (Kind == StringLiteralKind::Ordinary) {
-      Kind = ThisKind;
-      continue;
+/// Decode \p Data, whose code units are \p FromWidth bytes wide, into Unicode
+/// code points. Returns false on invalid input.
+static bool decodeToCodePoints(StringRef Data, unsigned FromWidth,
+                               SmallVectorImpl<llvm::UTF32> &Out) {
+  switch (FromWidth) {
+  case 1: {
+    // Ordinary and UTF-8 literals hold UTF-8 bytes.
+    const llvm::UTF8 *Src = reinterpret_cast<const llvm::UTF8 *>(Data.begin());
+    const llvm::UTF8 *End = reinterpret_cast<const llvm::UTF8 *>(Data.end());
+    while (Src < End) {
+      llvm::UTF32 CP;
+      llvm::UTF32 *Dst = &CP;
+      if (llvm::ConvertUTF8toUTF32(&Src, End, &Dst, Dst + 1,
+                                   llvm::strictConversion) ==
+          llvm::sourceIllegal)
+        return false;
+      if (Dst == &CP)
+        return false;
+      Out.push_back(CP);
     }
-    if (Kind != ThisKind) {
-      S.Diag(Tok.getLocation(), diag::err_unsupported_string_concat);
-      return std::nullopt;
-    }
+    return true;
   }
-  return Kind;
+  case 2: {
+    // UTF-16, including wide literals on targets with a 16-bit wchar_t.
+    // Surrogate pairs must be combined, not copied through.
+    const llvm::UTF16 *Src =
+        reinterpret_cast<const llvm::UTF16 *>(Data.begin());
+    size_t N = Data.size() / 2;
+    for (size_t I = 0; I != N; ++I) {
+      llvm::UTF32 CP = Src[I];
+      if (CP >= 0xD800 && CP <= 0xDBFF && I + 1 != N && Src[I + 1] >= 0xDC00 &&
+          Src[I + 1] <= 0xDFFF) {
+        CP = 0x10000 + ((CP - 0xD800) << 10) + (Src[I + 1] - 0xDC00);
+        ++I;
+      }
+      Out.push_back(CP);
+    }
+    return true;
+  }
+  case 4: {
+    const llvm::UTF32 *Src =
+        reinterpret_cast<const llvm::UTF32 *>(Data.begin());
+    Out.append(Src, Src + Data.size() / 4);
+    return true;
+  }
+  default:
+    return false;
+  }
 }
 
-/// Append the contents of \p From to \p Bytes, re-encoding to \p TargetWidth
+/// Encode \p CodePoints into \p Bytes with \p TargetWidth bytes per code unit.
+/// Returns false if a code point cannot be represented.
+static bool encodeFromCodePoints(ArrayRef<llvm::UTF32> CodePoints,
+                                 unsigned TargetWidth,
+                                 SmallVectorImpl<char> &Bytes) {
+  for (llvm::UTF32 CP : CodePoints) {
+    switch (TargetWidth) {
+    case 1: {
+      // UTF-8.
+      char Buf[4];
+      llvm::UTF8 *Dst = reinterpret_cast<llvm::UTF8 *>(Buf);
+      const llvm::UTF32 *Src = &CP;
+      if (llvm::ConvertUTF32toUTF8(&Src, Src + 1, &Dst,
+                                   reinterpret_cast<llvm::UTF8 *>(Buf + 4),
+                                   llvm::strictConversion) != llvm::conversionOK)
+        return false;
+      Bytes.append(Buf, reinterpret_cast<char *>(Dst));
+      break;
+    }
+    case 2: {
+      // UTF-16; code points above the BMP become surrogate pairs.
+      if (CP > 0x10FFFF)
+        return false;
+      auto Put = [&](uint16_t U) {
+        Bytes.append(reinterpret_cast<const char *>(&U),
+                     reinterpret_cast<const char *>(&U) + 2);
+      };
+      if (CP <= 0xFFFF) {
+        Put(static_cast<uint16_t>(CP));
+      } else {
+        llvm::UTF32 V = CP - 0x10000;
+        Put(static_cast<uint16_t>(0xD800 + (V >> 10)));
+        Put(static_cast<uint16_t>(0xDC00 + (V & 0x3FF)));
+      }
+      break;
+    }
+    case 4: {
+      uint32_t U = CP;
+      Bytes.append(reinterpret_cast<const char *>(&U),
+                   reinterpret_cast<const char *>(&U) + 4);
+      break;
+    }
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Append the contents of \p From to \p Bytes, transcoding to \p TargetWidth
 /// bytes per code unit. Returns false if the conversion is unsupported.
+///
+/// This is a real transcode, matching MSVC: UTF-16 surrogate pairs combine when
+/// widening to UTF-32 and expand again when narrowing back.
 static bool appendStringLiteralBytes(SmallVectorImpl<char> &Bytes,
                                      const StringLiteral *From,
                                      unsigned TargetWidth) {
@@ -2261,19 +2338,27 @@ static bool appendStringLiteralBytes(SmallVectorImpl<char> &Bytes,
     return true;
   }
 
-  // Widening from a UTF-8 (ordinary) literal is the case that matters: the
-  // function name produced by PredefinedExpr::ComputeName is always UTF-8.
-  if (FromWidth != 1)
+  SmallVector<llvm::UTF32, 32> CodePoints;
+  if (!decodeToCodePoints(Data, FromWidth, CodePoints))
     return false;
+  return encodeFromCodePoints(CodePoints, TargetWidth, Bytes);
+}
 
-  SmallString<64> Wide;
-  Wide.resize(TargetWidth * (Data.size() + 1));
-  char *ResultPtr = &Wide[0];
-  const llvm::UTF8 *ErrorPtr;
-  if (!llvm::ConvertUTF8toWide(TargetWidth, Data, ResultPtr, ErrorPtr))
-    return false;
-  Bytes.append(&Wide[0], ResultPtr);
-  return true;
+/// Map a Microsoft string-cast keyword to the encoding it produces.
+static StringLiteralKind getMSStringCastKind(tok::TokenKind K,
+                                             const LangOptions &LO) {
+  switch (K) {
+  case tok::kw___LPREFIX:
+    return StringLiteralKind::Wide;
+  case tok::kw___uPREFIX:
+    return StringLiteralKind::UTF16;
+  case tok::kw___UPREFIX:
+    return StringLiteralKind::UTF32;
+  case tok::kw___lPREFIX:
+    return LO.Char8 ? StringLiteralKind::UTF8 : StringLiteralKind::Ordinary;
+  default:
+    llvm_unreachable("not a Microsoft string cast");
+  }
 }
 
 /// Map a StringLiteralKind to the character type a literal of that kind has.
@@ -2298,6 +2383,15 @@ static QualType getCharTypeForStringKind(Sema &S, StringLiteralKind Kind,
     break;
   }
   return Pascal ? Context.UnsignedCharTy : Context.CharTy;
+}
+
+ExprResult Sema::BuildMSCompositeStringLiteral(Expr *Part,
+                                               StringLiteralKind Kind,
+                                               bool Pascal,
+                                               SourceLocation BeginLoc,
+                                               SourceLocation EndLoc) {
+  return BuildMSCompositeStringLiteral(ArrayRef<Expr *>(Part), Kind, Pascal,
+                                       BeginLoc, EndLoc);
 }
 
 ExprResult Sema::BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
@@ -2343,23 +2437,47 @@ ExprResult Sema::BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
                                {BeginLoc, EndLoc});
 }
 
-/// Build a Microsoft string literal concatenation containing function-local
-/// predefined macros (__FUNCTION__ and friends).
+/// Resolve the kind of a concatenation from the kinds of its parts, using the
+/// same rule as StringLiteralParser::init(): an ordinary part is absorbed into
+/// any other kind, but two distinct non-ordinary kinds conflict.
+static std::optional<StringLiteralKind>
+resolvePartKinds(Sema &S, ArrayRef<StringLiteralKind> PartKinds,
+                 ArrayRef<SourceLocation> PartLocs) {
+  StringLiteralKind Kind = StringLiteralKind::Ordinary;
+  for (unsigned I = 0, N = PartKinds.size(); I != N; ++I) {
+    if (PartKinds[I] == StringLiteralKind::Ordinary)
+      continue;
+    if (Kind == StringLiteralKind::Ordinary) {
+      Kind = PartKinds[I];
+      continue;
+    }
+    if (Kind != PartKinds[I]) {
+      S.Diag(PartLocs[I], diag::err_unsupported_string_concat);
+      return std::nullopt;
+    }
+  }
+  return Kind;
+}
+
+/// Build one Microsoft string concatenation group from \p Toks starting at
+/// \p Pos, stopping at the end of the range or at an unmatched ')'.
 ///
-/// The macros are represented as PredefinedExprs rather than being expanded
-/// into string literal tokens, so that they are re-evaluated at template
-/// instantiation. Outside a template BuildMSCompositeStringLiteral folds the
-/// parts into a plain StringLiteral immediately.
-ExprResult Sema::BuildMSStringConcatenation(ArrayRef<Token> StringToks,
-                                            Scope *UDLScope, bool Unevaluated) {
+/// A __xPREFIX cast is represented as a single-part composite carrying the
+/// cast's encoding: folding a composite transcodes every part to the
+/// composite's kind, which is exactly what the cast means. That way the cast
+/// survives to instantiation when its operand is dependent, without needing a
+/// separate AST node.
+ExprResult Sema::BuildMSStringGroup(ArrayRef<Token> Toks, unsigned &Pos,
+                                    bool Unevaluated, MSStringConcatState &St,
+                                    StringLiteralKind &OutKind) {
   SmallVector<Expr *, 4> Parts;
+  SmallVector<StringLiteralKind, 4> PartKinds;
+  SmallVector<SourceLocation, 4> PartLocs;
   SmallVector<Token, 4> Run;
-  bool Pascal = false;
-  // Interned immediately: StringLiteralParser::getUDSuffix() points into the
-  // parser's own buffer, which does not outlive the run.
-  IdentifierInfo *UDSuffix = nullptr;
-  SourceLocation UDSuffixLoc;
-  bool Failed = false;
+
+  SourceLocation BeginLoc =
+      Pos < Toks.size() ? Toks[Pos].getLocation() : SourceLocation();
+  SourceLocation EndLoc = BeginLoc;
 
   auto FlushRun = [&]() {
     if (Run.empty())
@@ -2370,32 +2488,33 @@ ExprResult Sema::BuildMSStringConcatenation(ArrayRef<Token> StringToks,
                     : StringLiteralEvalMethod::Evaluated,
         Unevaluated ? CA_NoConversion : CA_ToLiteralEncoding);
     if (Literal.hadError) {
-      Failed = true;
+      St.Failed = true;
+      Run.clear();
       return;
     }
 
     // C++11 [lex.ext]p8: at most one distinct ud-suffix may appear across the
-    // whole concatenation. StringLiteralParser enforces this within a run; here
-    // we merge across runs.
+    // whole concatenation, including across group boundaries.
     if (!Literal.getUDSuffix().empty()) {
       IdentifierInfo *ThisSuffix = &Context.Idents.get(Literal.getUDSuffix());
       SourceLocation ThisLoc =
           getUDSuffixLoc(*this, Run[Literal.getUDSuffixToken()].getLocation(),
                          Literal.getUDSuffixOffset());
-      if (!UDSuffix) {
-        UDSuffix = ThisSuffix;
-        UDSuffixLoc = ThisLoc;
-      } else if (UDSuffix != ThisSuffix) {
+      if (!St.UDSuffix) {
+        St.UDSuffix = ThisSuffix;
+        St.UDSuffixLoc = ThisLoc;
+      } else if (St.UDSuffix != ThisSuffix) {
         Diag(ThisLoc, diag::err_string_concat_mixed_suffix)
-            << UDSuffix->getName() << ThisSuffix->getName()
-            << SourceRange(UDSuffixLoc, UDSuffixLoc);
-        Failed = true;
+            << St.UDSuffix->getName() << ThisSuffix->getName()
+            << SourceRange(St.UDSuffixLoc, St.UDSuffixLoc);
+        St.Failed = true;
+        Run.clear();
         return;
       }
     }
 
     if (Parts.empty() && Literal.isPascal())
-      Pascal = true;
+      St.Pascal = true;
 
     SmallVector<SourceLocation, 4> Locs;
     for (const Token &Tok : Run)
@@ -2411,59 +2530,140 @@ ExprResult Sema::BuildMSStringConcatenation(ArrayRef<Token> StringToks,
           Literal.GetNumStringChars());
     Parts.push_back(StringLiteral::Create(Context, Literal.GetString(), RunKind,
                                           Literal.Pascal, StrTy, Locs));
+    PartKinds.push_back(RunKind);
+    PartLocs.push_back(Run.front().getLocation());
     Run.clear();
   };
 
-  for (const Token &Tok : StringToks) {
-    if (!isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts())) {
-      Run.push_back(Tok);
+  while (Pos < Toks.size()) {
+    const Token &Tok = Toks[Pos];
+
+    if (isMicrosoftStringCast(Tok.getKind(), getLangOpts())) {
+      FlushRun();
+      if (St.Failed)
+        return ExprError();
+      StringLiteralKind CastKind =
+          getMSStringCastKind(Tok.getKind(), getLangOpts());
+      SourceLocation CastLoc = Tok.getLocation();
+      ++Pos; // the __xPREFIX keyword
+      assert(Pos < Toks.size() && Toks[Pos].is(tok::l_paren) &&
+             "parser should have rejected a cast without '('");
+      ++Pos; // '('
+
+      StringLiteralKind InnerKind;
+      ExprResult Inner = BuildMSStringGroup(Toks, Pos, Unevaluated, St, InnerKind);
+      if (Inner.isInvalid())
+        return ExprError();
+
+      if (Pos >= Toks.size() || Toks[Pos].isNot(tok::r_paren))
+        return ExprError(Diag(Pos < Toks.size() ? Toks[Pos].getLocation()
+                                                : CastLoc,
+                              diag::err_expected) << tok::r_paren);
+      EndLoc = Toks[Pos].getEndLoc();
+      ++Pos; // ')'
+
+      // Applying the cast is a fold of the inner group to the cast's encoding.
+      ExprResult Cast = BuildMSCompositeStringLiteral(
+          Inner.get(), CastKind, /*Pascal=*/false, CastLoc, EndLoc);
+      if (Cast.isInvalid())
+        return ExprError();
+      Parts.push_back(Cast.get());
+      PartKinds.push_back(Unevaluated ? StringLiteralKind::Unevaluated
+                                      : CastKind);
+      PartLocs.push_back(CastLoc);
       continue;
     }
-    FlushRun();
-    if (Failed)
-      return ExprError();
-    Diag(Tok.getLocation(), diag::ext_string_literal_from_predefined)
-        << Tok.getKind();
-    ExprResult PE = BuildPredefinedExpr(Tok.getLocation(),
-                                        getPredefinedExprKind(Tok.getKind()));
-    if (PE.isInvalid())
-      return ExprError();
-    Parts.push_back(PE.get());
+
+    if (isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts())) {
+      FlushRun();
+      if (St.Failed)
+        return ExprError();
+      Diag(Tok.getLocation(), diag::ext_string_literal_from_predefined)
+          << Tok.getKind();
+      ExprResult PE = BuildPredefinedExpr(Tok.getLocation(),
+                                          getPredefinedExprKind(Tok.getKind()));
+      if (PE.isInvalid())
+        return ExprError();
+      Parts.push_back(PE.get());
+      // L__FUNCTION__ and L__FUNCSIG__ contribute a wide literal, so they
+      // participate in the encoding-conflict rule like an L"..." would.
+      PartKinds.push_back(Unevaluated
+                              ? StringLiteralKind::Unevaluated
+                              : getPredefinedMacroStringKind(Tok.getKind()));
+      PartLocs.push_back(Tok.getLocation());
+      EndLoc = Tok.getEndLoc();
+      ++Pos;
+      continue;
+    }
+
+    if (tok::isStringLiteral(Tok.getKind())) {
+      Run.push_back(Tok);
+      EndLoc = Tok.getEndLoc();
+      ++Pos;
+      continue;
+    }
+
+    // ')' terminating an enclosing group, or anything else: stop.
+    break;
   }
+
   FlushRun();
-  if (Failed)
+  if (St.Failed)
     return ExprError();
+  if (Parts.empty())
+    return ExprError(Diag(BeginLoc, diag::err_expected) << "string literal");
 
-  // Resolve the kind of the whole concatenation only once the parts have been
-  // built, so that the per-macro extension warnings are still emitted when the
-  // encodings turn out to conflict.
-  std::optional<StringLiteralKind> Kind =
-      resolveConcatenationKind(*this, StringToks, getLangOpts());
-  if (!Kind)
+  if (Unevaluated) {
+    OutKind = StringLiteralKind::Unevaluated;
+  } else {
+    std::optional<StringLiteralKind> K =
+        resolvePartKinds(*this, PartKinds, PartLocs);
+    if (!K)
+      return ExprError();
+    OutKind = *K;
+  }
+
+  return BuildMSCompositeStringLiteral(Parts, OutKind, St.Pascal, BeginLoc,
+                                       EndLoc);
+}
+
+/// Build a Microsoft string literal concatenation containing function-local
+/// predefined macros (__FUNCTION__ and friends) and/or the __xPREFIX encoding
+/// casts.
+///
+/// The macros are represented as PredefinedExprs rather than being expanded
+/// into string literal tokens, so that they are re-evaluated at template
+/// instantiation. Outside a template BuildMSCompositeStringLiteral folds the
+/// parts into a plain StringLiteral immediately.
+ExprResult Sema::BuildMSStringConcatenation(ArrayRef<Token> StringToks,
+                                            Scope *UDLScope, bool Unevaluated) {
+  MSStringConcatState St;
+  unsigned Pos = 0;
+  StringLiteralKind Kind;
+  ExprResult Result = BuildMSStringGroup(StringToks, Pos, Unevaluated, St, Kind);
+  if (Result.isInvalid())
     return ExprError();
+  assert(Pos == StringToks.size() && "unconsumed tokens in concatenation");
 
-  ExprResult Result = BuildMSCompositeStringLiteral(
-      Parts, Unevaluated ? StringLiteralKind::Unevaluated : *Kind, Pascal,
-      StringToks.front().getLocation(), StringToks.back().getEndLoc());
-  if (Result.isInvalid() || !UDSuffix)
+  if (!St.UDSuffix)
     return Result;
 
   if (Unevaluated)
-    return ExprError(Diag(UDSuffixLoc, diag::err_invalid_string_udl));
+    return ExprError(Diag(St.UDSuffixLoc, diag::err_invalid_string_udl));
 
   // The literal operator is selected using the literal's contents and length,
-  // which are not known until the predefined macros have been re-evaluated.
+  // which are not known until any predefined macros have been re-evaluated.
   auto *Lit = dyn_cast<StringLiteral>(Result.get());
   if (!Lit)
     return ExprError(
-        Diag(UDSuffixLoc, diag::err_ms_composite_string_udl_in_template));
+        Diag(St.UDSuffixLoc, diag::err_ms_composite_string_udl_in_template));
 
   SmallVector<SourceLocation, 4> AllLocs;
   for (const Token &Tok : StringToks)
     AllLocs.push_back(Tok.getLocation());
   return BuildStringLiteralOperatorCall(
-      Lit, getCharTypeForStringKind(*this, *Kind, Pascal), UDSuffix,
-      UDSuffixLoc, UDLScope, AllLocs);
+      Lit, getCharTypeForStringKind(*this, Kind, St.Pascal), St.UDSuffix,
+      St.UDSuffixLoc, UDLScope, AllLocs);
 }
 
 ExprResult
@@ -2476,7 +2676,9 @@ Sema::ActOnStringLiteral(ArrayRef<Token> StringToks, Scope *UDLScope) {
   // which the token-level expansion this replaced could not do.
   if (getLangOpts().MicrosoftExt &&
       llvm::any_of(StringToks, [&](const Token &Tok) {
-        return isFunctionLocalStringLiteralMacro(Tok.getKind(), getLangOpts());
+        return isFunctionLocalStringLiteralMacro(Tok.getKind(),
+                                                 getLangOpts()) ||
+               isMicrosoftStringCast(Tok.getKind(), getLangOpts());
       }))
     return BuildMSStringConcatenation(StringToks, UDLScope,
                                       /*Unevaluated=*/false);

@@ -498,6 +498,12 @@ KEYWORD(__auto_type                 , KEYALL)
 
 // MS Extensions
 KEYWORD(__FUNCDNAME__               , KEYMS)
+// [MS] String-literal encoding casts. Each takes a single
+// string-literal-like operand and re-encodes it.
+KEYWORD(__lPREFIX                   , KEYMS)
+KEYWORD(__LPREFIX                   , KEYMS)
+KEYWORD(__uPREFIX                   , KEYMS)
+KEYWORD(__UPREFIX                   , KEYMS)
 KEYWORD(__FUNCSIG__                 , KEYMS)
 KEYWORD(L__FUNCTION__               , KEYMS)
 KEYWORD(L__FUNCSIG__                , KEYMS)
