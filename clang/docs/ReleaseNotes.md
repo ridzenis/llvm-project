@@ -46,6 +46,19 @@ latest release, please see the [Clang Web Site](https://clang.llvm.org) or the
 
 ### C/C++ Language Potentially Breaking Changes
 
+- In Microsoft compatibility mode, the function-local predefined identifiers
+  (`__FUNCTION__`, `__FUNCSIG__`, `__FUNCDNAME__`) are no longer expanded at
+  parse time when they participate in string literal concatenation inside a
+  template. They are now re-evaluated at instantiation, so they name the
+  specialization rather than the template pattern, matching MSVC and matching
+  what Clang already did for a predefined identifier used on its own. Code that
+  relied on the old (incorrect) value will observe a different string. As a
+  consequence, applying `sizeof` to an array whose bound is deduced from such a
+  concatenation is now rejected inside the template pattern, because the bound
+  differs between specializations and cannot be known there; previously this
+  compiled and silently produced the pattern's length.
+  ([#27402](https://github.com/llvm/llvm-project/issues/27402))
+
 ### C++ Specific Potentially Breaking Changes
 
 ### ABI Changes in This Version
