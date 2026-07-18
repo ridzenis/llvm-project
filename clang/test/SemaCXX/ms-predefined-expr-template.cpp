@@ -37,6 +37,28 @@ template <class T> struct BadUDL {
 // Outside a template the ud-suffix path is unaffected.
 size_t ok_udl() { return "a" __FUNCTION__ "b"_len; }
 
+// A ud-suffix is collected across the runs on either side of a predefined
+// identifier, so [lex.ext]p8 is enforced across the whole concatenation just as
+// it is for a plain concatenation.
+constexpr size_t operator""_other(const char *, size_t len) { return len; }
+
+size_t mixed_suffix_across_macro() {
+  return "a"_len __FUNCTION__ "b"_other; // expected-error {{differing user-defined suffixes ('_len' and '_other') in string literal concatenation}}
+}
+
+size_t same_suffix_across_macro() {
+  return "a"_len __FUNCTION__ "b"_len; // ok
+}
+
+// Unevaluated string contexts take the same path. MSVC accepts a predefined
+// identifier here too.
+void unevaluated() { static_assert(true, "msg" __FUNCTION__); }
+
+template <class T> void unevaluated_dependent() {
+  static_assert(true, "msg" __FUNCTION__);
+}
+void use_unevaluated_dependent() { unevaluated_dependent<int>(); }
+
 // Deducing the bound of an array from a deferred concatenation works: the
 // bound is established at instantiation, once the predefined identifier has
 // been re-evaluated.

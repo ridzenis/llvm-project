@@ -7356,11 +7356,6 @@ public:
       const TemplateArgumentListInfo *TemplateArgs = nullptr,
       bool AcceptInvalidDecl = false);
 
-  // ExpandFunctionLocalPredefinedMacros - Returns a new vector of Tokens,
-  // where Tokens representing function local predefined macros (such as
-  // __FUNCTION__) are replaced (expanded) with string-literal Tokens.
-  std::vector<Token> ExpandFunctionLocalPredefinedMacros(ArrayRef<Token> Toks);
-
   ExprResult BuildPredefinedExpr(SourceLocation Loc, PredefinedIdentKind IK);
   ExprResult ActOnPredefinedExpr(SourceLocation Loc, tok::TokenKind Kind);
   ExprResult ActOnIntegerConstant(SourceLocation Loc, int64_t Val);
@@ -7402,15 +7397,15 @@ public:
   /// to be re-evaluated at instantiation; otherwise the parts are folded into
   /// a plain StringLiteral.
   ExprResult BuildMSCompositeStringLiteral(ArrayRef<Expr *> Parts,
-                                           StringLiteralKind Kind,
+                                           StringLiteralKind Kind, bool Pascal,
                                            SourceLocation BeginLoc,
                                            SourceLocation EndLoc);
 
-  /// BuildDependentMSStringConcatenation - Handle a string literal
-  /// concatenation containing function-local predefined macros in a dependent
-  /// context, deferring their expansion to template instantiation.
-  ExprResult BuildDependentMSStringConcatenation(ArrayRef<Token> StringToks,
-                                                 Scope *UDLScope);
+  /// BuildMSStringConcatenation - Handle a string literal concatenation
+  /// containing function-local predefined macros, representing the macros as
+  /// PredefinedExprs so they are re-evaluated at template instantiation.
+  ExprResult BuildMSStringConcatenation(ArrayRef<Token> StringToks,
+                                        Scope *UDLScope, bool Unevaluated);
 
   ExprResult ActOnUnevaluatedStringLiteral(ArrayRef<Token> StringToks);
 

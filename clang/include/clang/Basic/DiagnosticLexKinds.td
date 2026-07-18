@@ -326,9 +326,6 @@ def err_unevaluated_string_udl : Error<
   "an unevaluated string literal cannot be a user-defined literal">;
 def err_unevaluated_string_invalid_escape_sequence : Error<
   "invalid escape sequence '%0' in an unevaluated string literal">;
-def err_string_concat_mixed_suffix : Error<
-  "differing user-defined suffixes ('%0' and '%1') in string literal "
-  "concatenation">;
 def err_pp_invalid_udl : Error<
   "%select{character|integer}0 literal with user-defined suffix "
   "cannot be used in preprocessor constant expression">;

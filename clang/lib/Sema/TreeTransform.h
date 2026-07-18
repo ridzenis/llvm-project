@@ -2774,8 +2774,8 @@ public:
                                              StringLiteralKind Kind,
                                              SourceLocation BeginLoc,
                                              SourceLocation EndLoc) {
-    return getSema().BuildMSCompositeStringLiteral(Parts, Kind, BeginLoc,
-                                                   EndLoc);
+    return getSema().BuildMSCompositeStringLiteral(Parts, Kind, /*Pascal=*/false,
+                                                   BeginLoc, EndLoc);
   }
 
   /// Build a new expression that references a declaration.
